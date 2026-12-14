@@ -12,17 +12,17 @@
 |---|---|---|
 | Runtime | **Node.js ≥ 23.6** (TypeScript запускается напрямую через встроенный type stripping) | Нет шага сборки сервера, меньше точек отказа для агента |
 | Backend | **Express 5** | Простой, известный агентам, зрелый |
-| БД | **SQLite** через встроенный модуль `node:sqlite` | Ноль внешних сервисов и нативных зависимостей; транзакции, FK, partial unique indexes; файл БД = простой деплой и демо |
+| БД | **SQLite-диалект**, один асинхронный интерфейс `DB` (`server/db.ts`) и два бэкенда: **Turso / libSQL** в продакшене (Vercel), встроенный `node:sqlite` локально, в тестах и Docker | Бессерверные экземпляры делят одну постоянную базу; тот же SQL и схема везде; тесты без сети |
 | Frontend | **React 19 + Vite + React Router**, TypeScript | SPA, быстрый dev-сервер, сборка в статику, которую раздаёт тот же Express |
 | Иконки / шрифт | `lucide-react`, Inter (`@fontsource-variable/inter`, локально) | Единая иконография; Inter — шрифт сайта PROWEB, кириллица |
 | AI | **Anthropic Claude API** (`@anthropic-ai/sdk`), модель `claude-opus-5-5` (переопределяется `AI_MODEL`) | Tool use для M6, генерация ответа по контексту для M7 |
 | Поиск RAG | **BM25 + русский стемминг** (собственная реализация, ~150 строк) | Anthropic не предоставляет embeddings; второй провайдер = второй ключ и точка отказа. Интерфейс `Retriever` позволяет заменить на векторный поиск |
 | Тесты | `node:test` + `node:assert` | Встроено, без зависимостей |
 | MCP (M8) | `@modelcontextprotocol/sdk`, stdio-транспорт | Официальный SDK |
-| Telegram (M8) | Bot API через `fetch`, long polling | Без вебхуков и доп. библиотек |
+| Telegram (M8) | Bot API через `fetch`: **webhook** на Vercel (`/api/telegram/webhook`, секрет `X-Telegram-Bot-Api-Secret-Token`), long polling в постоянном процессе | Без доп. библиотек; работает и в бессерверном режиме |
 | Деплой | **Vercel** (Build Output API: статика SPA + одна Node-функция `/api/*`); альтернатива — Docker → Render | Публичный URL, деплой из GitHub, секреты в панели хостинга |
 
-**Ограничения:** на Vercel функции бессерверные: БД — файл `/tmp/crm.db` в каждом экземпляре функции, заполняется детерминированным демо-сидом при холодном старте. Изменения живут, пока экземпляр «тёплый», и не видны другим экземплярам; Telegram-бот (long polling) на Vercel не запускается. Для постоянного хранения — Docker/Render с диском (`DATABASE_PATH`) или внешняя БД (вне объёма MVP).
+**Ограничения:** бесплатный тариф Turso (лимиты строк/запросов с большим запасом для демо). Без `TURSO_DATABASE_URL` на Vercel используется непостоянный `/tmp/crm.db` в каждом экземпляре — только для preview-сборок. Каждый вызов БД из функции — сетевой запрос к Turso, поэтому массовые операции (сид) идут батчами.
 
 ### 1.2. Структура репозитория
 
@@ -51,13 +51,13 @@ tests/                # node:test
 ## 2. System Architecture
 
 ```text
- Браузер (SPA) ──cookie sid──►  Express /api/*  ──►  services/*  ──►  SQLite (node:sqlite)
+ Браузер (SPA) ──cookie sid──►  Express /api/*  ──►  services/*  ──►  DB: Turso (prod) | node:sqlite (local/tests)
       │                            │  auth → rbac → validate → service → audit
       │                            ├─ /api/assistant ─► ai/assistant ─► tools (rbac) ─► services
       │                            │                          └──► Claude API (tool use)
  Публичная страница ─────────► /api/public/consult ─► ai/rag (BM25) ─► Claude API (контекст)
  Claude Desktop ─stdio─► mcp/server ─Bearer PAT─► /api/tools/:name ─► тот же tools (rbac)
- Telegram ◄─long polling─► telegram/bot ─► services (scope: студент родителя)
+ Telegram ──webhook──► /api/telegram/webhook ─► telegram/bot ─► services (scope: студент родителя)
 ```
 
 | Слой | Ответственность |
@@ -113,7 +113,7 @@ tests/                # node:test
 | BR-030 | `attendance.assertCanMark(user, group, date)`: дата — день расписания, в пределах start/end группы, не в будущем; teacher: `today − date ≤ 3` дня |
 | BR-031 | Ростер урока = зачисления, активные на дату (`joined_at ≤ date` и (`left_at` IS NULL или `left_at > date`)) |
 
-Все мутации — в транзакциях (`db.exec('BEGIN IMMEDIATE')` … `COMMIT`/`ROLLBACK`, хелпер `tx(fn)`).
+Все мутации — в транзакциях через `tx(db, async (db) => …)`: внутри колбэка используется **только** переданный `db` (транзакционный дескриптор). node:sqlite — `BEGIN IMMEDIATE`/savepoints; Turso — интерактивная транзакция libSQL (`transaction('write')`), вложенные вызовы присоединяются к внешней.
 
 ## 5. Authentication and Authorization
 
@@ -247,8 +247,11 @@ tests/                # node:test
 | TEST-AUTH-01..05 | `api.test.ts` (HTTP через `app.listen(0)`) | PRD M1-AC-01..05 + CSRF-заголовок |
 | TEST-DASH-01 | `dashboard.test.ts` | M5-AC-01 |
 | TEST-AI-01..03 | `assistant.test.ts` (офлайн-режим) | M6-AC-01..03, инструмент финансов отсутствует у teacher |
+| TEST-AI-04..06 | `claude-loop.test.ts` (поддельный Messages API) | цикл tool use: менеджер получает реальные данные; учителю финансовые инструменты не передаются, принудительный вызов отклоняется сервером; сбой API → офлайн-режим |
 | TEST-RAG-01..03 | `rag.test.ts` | M7-AC-01..03 |
+| TEST-RAG-04 | `claude-loop.test.ts` | режим Claude: фрагменты в `<source>`, возвращаются только процитированные источники, «нет информации» → без источников |
 | TEST-TG-01 | `telegram.test.ts` | привязка родителя одноразовым кодом, доступ только к своему ребёнку |
+| TEST-TG-02 | `telegram.test.ts` | webhook: неверный секрет → 401; верный → ответ через Bot API; отметка «не был» → уведомление родителю сразу |
 | Smoke | `scripts/smoke.mjs <url>` | после деплоя: `/api/health`, вход каждой демо-ролью, `/api/auth/me`, публичный консультант |
 
 Тест считается пройденным только по фактическому выводу `npm test`.
@@ -262,16 +265,18 @@ tests/                # node:test
 | `DATABASE_PATH` | нет (`./data/crm.db`) | файл SQLite |
 | `DEMO_PASSWORD` | рекомендуется | пароль демо-аккаунтов |
 | `SESSION_SECRET` | prod: да (≥ 32 символа) | ключ подписи cookie сессии |
+| `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | prod (Vercel): да | постоянная общая БД; создаются интеграцией Turso в Vercel |
 | `ANTHROPIC_API_KEY` | нет | без него M6/M7 работают в офлайн-режиме |
 | `AI_MODEL` | нет (`claude-opus-5-5`) | модель |
 | `TELEGRAM_BOT_TOKEN` | нет | включает M8 бота |
+| `TELEGRAM_WEBHOOK_SECRET` | для webhook | ≥ 16 символов, проверяется в `/api/telegram/webhook` |
 | `PUBLIC_URL` | нет | ссылки в Telegram |
 
 - **Сборка:** `npm ci && npm run build` (SPA → `web/dist`). **Запуск:** `npm start`.
 - **Миграции:** `schema.sql` применяется идемпотентно (`CREATE ... IF NOT EXISTS`) при старте; версия схемы в `PRAGMA user_version`.
-- **Демо-наполнение:** при старте, если таблица `users` пуста, выполняется сид (курсы, аудитории, группы, 4 роли, студенты, лиды, платежи за 3 месяца, посещаемость, документы из `knowledge/`).
+- **Демо-наполнение:** `npm run seed` (Turso — если задан `TURSO_DATABASE_URL`, `--reset` очищает). Набор строится в памяти синхронно и копируется в целевую БД батчами (`DB.batch`). Если при старте таблица `users` пуста, сид выполняется автоматически.
 - **Демо-аккаунты:** `admin@proweb.demo`, `manager@proweb.demo`, `teacher@proweb.demo`, `student@proweb.demo` — пароль `DEMO_PASSWORD`.
-- **Vercel (основной):** `vercel.json` → `node scripts/build-vercel.mjs` собирает `.vercel/output` (статика + функция `api.func`, Node 24, esbuild-бандл). На Vercel `DATABASE_PATH` по умолчанию `/tmp/crm.db`.
+- **Vercel (основной):** `vercel.json` → `node scripts/build-vercel.mjs` собирает `.vercel/output` (статика + функция `api.func`, Node 24, esbuild-бандл с fetch-клиентом libSQL). БД — Turso. Telegram: `node scripts/telegram-webhook.mjs <url>` регистрирует webhook.
 - **Docker / Render (альтернатива с постоянным диском):** `Dockerfile` (node:24-slim), `render.yaml`.
 - После деплоя — `node scripts/smoke.mjs https://<url>`.
 - **Обновление:** push в `main` → автодеплой Render; перед push — `npm test` и `npm run build`.
@@ -284,7 +289,7 @@ tests/                # node:test
 | Идентификация | Персональный токен `CRM_TOKEN` (Settings → Токены) | Одноразовый код (8 символов, 72 ч) из профиля студента → `chat_id` |
 | Полномочия | Сервер CRM проверяет роль владельца; студенческие токены не выдаются | Бот ищет студента по `chat_id`; другие студенты недоступны |
 | Токены | `CRM_TOKEN` в конфиге Claude Desktop у пользователя; в репозитории нет | `TELEGRAM_BOT_TOKEN` в env |
-| Ошибки | Ошибка HTTP → текст ошибки инструменту, без стека | Недоступность Telegram → уведомление остаётся `pending`, повтор через 60 с |
+| Ошибки | Ошибка HTTP → текст ошибки инструменту, без стека | Уведомление о пропуске отправляется сразу после сохранения посещаемости; при недоступности Telegram остаётся `pending` и уходит при следующей отправке |
 
 Интеграции **не** работают с правами администратора по умолчанию.
 
@@ -301,7 +306,7 @@ tests/                # node:test
 | M3-FR-01..08 | `services/schedule.ts`, `services/attendance.ts`, `routes/groups.ts` | TEST-SCHED-*, TEST-ENR-01, TEST-ATT-* | Реализовано |
 | M4-FR-01..06 | `services/billing.ts`, `routes/finance.ts` | TEST-BILL-01..05 | Реализовано |
 | M5-FR-01..03 | `services/dashboard.ts`, `routes/dashboard.ts` | TEST-DASH-01 | Реализовано |
-| M6-FR-01..08 | `ai/tools.ts`, `ai/assistant.ts` | TEST-AI-01..03 | Реализовано (режим Claude не проверялся без ключа) |
+| M6-FR-01..08 | `ai/tools.ts`, `ai/assistant.ts` | TEST-AI-01..06 | Реализовано (режим Claude проверен на поддельном API; с реальным ключом — после его добавления) |
 | M7-FR-01..06 | `ai/rag.ts`, `routes/kb.ts`, `routes/public.ts` | TEST-RAG-01..03 | Реализовано |
 | M8-FR-01 | `mcp/server.ts`, `routes/ai.ts` (`/api/tools`) | api.test «API token (MCP)» + проверка MCP-клиентом | Реализовано |
-| M8-FR-02 | `telegram/bot.ts`, `routes/students.ts` (parents) | TEST-TG-01 + ручная проверка с реальным ботом | Реализовано (с реальным токеном не проверялось) |
+| M8-FR-02 | `telegram/bot.ts`, `routes/ai.ts` (webhook), `routes/students.ts` (parents) | TEST-TG-01..02 + ручная проверка с реальным ботом | Реализовано |

@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { fixture, PASSWORD } from './helpers.ts';
 import { createApp } from '../server/app.ts';
 
-const f = fixture();
+const f = await fixture();
 const server = createApp(f.db).listen(0);
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 after(() => server.close());
@@ -121,9 +121,9 @@ test('session cookie: tampering rejected; password change invalidates old sessio
 
 test('session cookie is valid on another instance with independently seeded DB (serverless)', async () => {
   const { fixture: mk } = await import('./helpers.ts');
-  const other = mk(); // same deterministic users…
+  const other = await mk(); // same deterministic users…
   const { hashPassword } = await import('../server/auth.ts');
-  other.db.prepare('UPDATE users SET password_hash = ?').run(hashPassword(PASSWORD)); // …but different salts, like a second Vercel instance
+  await other.db.run('UPDATE users SET password_hash = ?', [hashPassword(PASSWORD)]); // …but different salts, like a second Vercel instance
   const srv2 = createApp(other.db).listen(0);
   try {
     const c = await login('admin@t.uz');

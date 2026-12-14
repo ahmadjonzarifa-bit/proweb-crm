@@ -13,9 +13,9 @@ export const DAY_NAMES = ['', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', '�
 export const formatDays = (s: string) => parseDays(s).map((d) => DAY_NAMES[d]).join(', ');
 
 /** BR-023 / BR-024: overlapping days ∧ times (touching edges allowed) ∧ date ranges ∧ same room or teacher. */
-export function findConflicts(db: DB, g: GroupInput, excludeId: number | null = null) {
+export async function findConflicts(db: DB, g: GroupInput, excludeId: number | null = null) {
   if (g.status === 'finished') return [];
-  const others = all<any>(db,
+  const others = await all<any>(db,
     `SELECT g.id, g.name, g.days, g.start_time, g.end_time, g.start_date, g.end_date, g.classroom_id, g.teacher_id,
             c.name AS classroom, u.full_name AS teacher
      FROM groups g JOIN classrooms c ON c.id = g.classroom_id JOIN users u ON u.id = g.teacher_id
@@ -36,80 +36,80 @@ export function findConflicts(db: DB, g: GroupInput, excludeId: number | null = 
   return out;
 }
 
-export function validateGroup(db: DB, g: GroupInput) {
+export async function validateGroup(db: DB, g: GroupInput) {
   if (!g.days.length) throw badRequest('Выберите хотя бы один день недели', { field: 'days' });
   if (!(g.end_time > g.start_time)) throw badRequest('Время окончания должно быть позже начала', { field: 'end_time' });
   if (g.end_date && g.end_date < g.start_date) throw badRequest('Дата окончания раньше даты начала', { field: 'end_date' });
-  if (!get(db, 'SELECT id FROM courses WHERE id = ?', g.course_id)) throw badRequest('Курс не найден', { field: 'course_id' });
-  if (!get(db, "SELECT id FROM users WHERE id = ? AND role = 'teacher' AND is_active = 1", g.teacher_id)) throw badRequest('Преподаватель не найден', { field: 'teacher_id' });
-  if (!get(db, 'SELECT id FROM classrooms WHERE id = ?', g.classroom_id)) throw badRequest('Аудитория не найдена', { field: 'classroom_id' });
+  if (!await get(db, 'SELECT id FROM courses WHERE id = ?', g.course_id)) throw badRequest('Курс не найден', { field: 'course_id' });
+  if (!await get(db, "SELECT id FROM users WHERE id = ? AND role = 'teacher' AND is_active = 1", g.teacher_id)) throw badRequest('Преподаватель не найден', { field: 'teacher_id' });
+  if (!await get(db, 'SELECT id FROM classrooms WHERE id = ?', g.classroom_id)) throw badRequest('Аудитория не найдена', { field: 'classroom_id' });
 }
 
-const conflictMessage = (c: ReturnType<typeof findConflicts>) =>
+const conflictMessage = (c: Awaited<ReturnType<typeof findConflicts>>) =>
   'Пересечение расписания: ' + c.map((x) => `${x.reason === 'classroom' ? 'аудитория занята' : 'преподаватель занят'} группой «${x.group}» (${x.days}, ${x.time})`).join('; ');
 
-export function createGroup(db: DB, g: GroupInput, userId: number | null) {
-  validateGroup(db, g);
-  return tx(db, () => {
-    const c = findConflicts(db, g);
+export async function createGroup(db: DB, g: GroupInput, userId: number | null) {
+  await validateGroup(db, g);
+  return await tx(db, async (db) => {
+    const c = await findConflicts(db, g);
     if (c.length) throw conflict(conflictMessage(c), { conflicts: c });
-    const r = run(db,
+    const r = await run(db,
       `INSERT INTO groups (name, course_id, teacher_id, classroom_id, days, start_time, end_time, start_date, end_date, capacity, status, created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
       g.name, g.course_id, g.teacher_id, g.classroom_id, [...g.days].sort().join(','), g.start_time, g.end_time, g.start_date, g.end_date, g.capacity, g.status || 'active', nowIso());
-    audit(db, userId, 'group.create', 'groups', r.id, { name: g.name });
+    await audit(db, userId, 'group.create', 'groups', r.id, { name: g.name });
     return r.id;
   });
 }
 
-export function updateGroup(db: DB, id: number, g: GroupInput, userId: number | null) {
-  if (!get(db, 'SELECT id FROM groups WHERE id = ?', id)) throw notFound('Группа не найдена');
-  validateGroup(db, g);
-  return tx(db, () => {
-    const c = findConflicts(db, g, id);
+export async function updateGroup(db: DB, id: number, g: GroupInput, userId: number | null) {
+  if (!await get(db, 'SELECT id FROM groups WHERE id = ?', id)) throw notFound('Группа не найдена');
+  await validateGroup(db, g);
+  return await tx(db, async (db) => {
+    const c = await findConflicts(db, g, id);
     if (c.length) throw conflict(conflictMessage(c), { conflicts: c });
-    const active = get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM enrollments WHERE group_id = ? AND status = 'active'", id)!.n;
+    const active = (await get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM enrollments WHERE group_id = ? AND status = 'active'", id))!.n;
     if (g.capacity < active) throw rule(`Вместимость меньше числа студентов в группе (${active})`, { field: 'capacity' });
-    run(db, `UPDATE groups SET name=?, course_id=?, teacher_id=?, classroom_id=?, days=?, start_time=?, end_time=?, start_date=?, end_date=?, capacity=?, status=? WHERE id=?`,
+    await run(db, `UPDATE groups SET name=?, course_id=?, teacher_id=?, classroom_id=?, days=?, start_time=?, end_time=?, start_date=?, end_date=?, capacity=?, status=? WHERE id=?`,
       g.name, g.course_id, g.teacher_id, g.classroom_id, [...g.days].sort().join(','), g.start_time, g.end_time, g.start_date, g.end_date, g.capacity, g.status || 'active', id);
-    audit(db, userId, 'group.update', 'groups', id, { name: g.name });
+    await audit(db, userId, 'group.update', 'groups', id, { name: g.name });
   });
 }
 
 /** BR-020, BR-021, BR-041 */
-export function enroll(db: DB, groupId: number, studentId: number, userId: number | null, joinedAt = today()) {
-  return tx(db, () => {
-    const g = get<{ capacity: number; status: string; name: string }>(db, 'SELECT capacity, status, name FROM groups WHERE id = ?', groupId);
+export async function enroll(db: DB, groupId: number, studentId: number, userId: number | null, joinedAt = today()) {
+  return await tx(db, async (db) => {
+    const g = await get<{ capacity: number; status: string; name: string }>(db, 'SELECT capacity, status, name FROM groups WHERE id = ?', groupId);
     if (!g) throw notFound('Группа не найдена');
     if (g.status !== 'active') throw rule('Группа завершена — зачисление невозможно');
-    if (!get(db, 'SELECT id FROM students WHERE id = ?', studentId)) throw notFound('Студент не найден');
-    if (get(db, "SELECT id FROM enrollments WHERE group_id = ? AND student_id = ? AND status = 'active'", groupId, studentId))
+    if (!await get(db, 'SELECT id FROM students WHERE id = ?', studentId)) throw notFound('Студент не найден');
+    if (await get(db, "SELECT id FROM enrollments WHERE group_id = ? AND student_id = ? AND status = 'active'", groupId, studentId))
       throw conflict('Студент уже зачислен в эту группу');
-    const n = get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM enrollments WHERE group_id = ? AND status = 'active'", groupId)!.n;
+    const n = (await get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM enrollments WHERE group_id = ? AND status = 'active'", groupId))!.n;
     if (n >= g.capacity) throw conflict(`Группа «${g.name}» заполнена (${n}/${g.capacity})`);
-    const r = run(db, 'INSERT INTO enrollments (group_id, student_id, status, joined_at) VALUES (?,?,?,?)', groupId, studentId, 'active', joinedAt);
-    chargeEnrollment(db, r.id, joinedAt.slice(0, 7) > currentPeriod() ? joinedAt.slice(0, 7) : currentPeriod(), userId);
-    audit(db, userId, 'enrollment.create', 'enrollments', r.id, { group_id: groupId, student_id: studentId });
+    const r = await run(db, 'INSERT INTO enrollments (group_id, student_id, status, joined_at) VALUES (?,?,?,?)', groupId, studentId, 'active', joinedAt);
+    await chargeEnrollment(db, r.id, joinedAt.slice(0, 7) > currentPeriod() ? joinedAt.slice(0, 7) : currentPeriod(), userId);
+    await audit(db, userId, 'enrollment.create', 'enrollments', r.id, { group_id: groupId, student_id: studentId });
     return r.id;
   });
 }
 
 /** BR-022 */
-export function leaveGroup(db: DB, enrollmentId: number, userId: number | null) {
-  return tx(db, () => {
-    const e = get(db, 'SELECT * FROM enrollments WHERE id = ?', enrollmentId);
+export async function leaveGroup(db: DB, enrollmentId: number, userId: number | null) {
+  return await tx(db, async (db) => {
+    const e = await get(db, 'SELECT * FROM enrollments WHERE id = ?', enrollmentId);
     if (!e) throw notFound('Зачисление не найдено');
     if (e.status !== 'active') throw conflict('Студент уже исключён из группы');
-    run(db, "UPDATE enrollments SET status = 'left', left_at = ? WHERE id = ?", today(), enrollmentId);
-    audit(db, userId, 'enrollment.leave', 'enrollments', enrollmentId, { group_id: e.group_id, student_id: e.student_id });
+    await run(db, "UPDATE enrollments SET status = 'left', left_at = ? WHERE id = ?", today(), enrollmentId);
+    await audit(db, userId, 'enrollment.leave', 'enrollments', enrollmentId, { group_id: e.group_id, student_id: e.student_id });
   });
 }
 
 /** Expanded calendar: each scheduled class between from..to for given groups. */
-export function expandSchedule(db: DB, from: string, to: string, filter: { groupIds?: number[] | null; teacherId?: number | null; classroomId?: number | null; groupId?: number | null }) {
+export async function expandSchedule(db: DB, from: string, to: string, filter: { groupIds?: number[] | null; teacherId?: number | null; classroomId?: number | null; groupId?: number | null }) {
   if (to < from) throw badRequest('Неверный диапазон дат');
   if ((Date.parse(to) - Date.parse(from)) / 86400000 > 62) throw badRequest('Диапазон не более 62 дней');
-  let groups = all<any>(db,
+  let groups = await all<any>(db,
     `SELECT g.*, c.name AS course, u.full_name AS teacher, r.name AS classroom
      FROM groups g JOIN courses c ON c.id = g.course_id JOIN users u ON u.id = g.teacher_id JOIN classrooms r ON r.id = g.classroom_id
      WHERE g.status = 'active'`);

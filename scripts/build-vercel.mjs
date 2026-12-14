@@ -21,6 +21,8 @@ await build({
   target: 'node22',
   sourcemap: false,
   legalComments: 'none',
+  // Serverless: use libSQL's fetch-based client (no native sqlite binary inside the function)
+  alias: { '@libsql/client': '@libsql/client/web' },
   // Express & friends are CommonJS: give the ESM bundle a real `require`.
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });

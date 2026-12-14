@@ -38,7 +38,7 @@ npm run start:local      # http://localhost:3000
 ## Тесты
 
 ```powershell
-npm test          # 45 тестов: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
+npm test          # 51 тест: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
 npm run typecheck
 ```
 
@@ -47,11 +47,16 @@ npm run typecheck
 ## Деплой
 
 ### Vercel (основной)
-Проект подключён к Vercel: каждый push в `main` деплоится автоматически. Сборка — `scripts/build-vercel.mjs` (Build Output API: статика SPA + одна Node-функция для `/api/*`).
+Сборка — `scripts/build-vercel.mjs` (Build Output API: статика SPA + одна Node-функция для `/api/*`). Данные хранятся в **Turso** (облачный SQLite), подключённом через Vercel Marketplace: все экземпляры функции работают с одной постоянной базой.
 
-Переменные окружения в Vercel → Settings → Environment Variables: `SESSION_SECRET` (≥ 32 символа), `DEMO_PASSWORD`, при наличии `ANTHROPIC_API_KEY`.
+Переменные окружения в Vercel → Settings → Environment Variables: `TURSO_DATABASE_URL` и `TURSO_AUTH_TOKEN` (создаёт интеграция Turso), `SESSION_SECRET` (≥ 32 символа), `DEMO_PASSWORD`, `ANTHROPIC_API_KEY`, для бота — `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`.
 
-Ограничения бессерверного режима: демо-БД создаётся заново в каждом экземпляре функции при холодном старте, поэтому внесённые изменения могут пропадать через некоторое время простоя; Telegram-бот на Vercel не работает (нужен постоянно запущенный процесс).
+Первичное наполнение / сброс демо-данных в продакшене:
+
+```powershell
+vercel env pull .env.production.local --environment=production
+node --env-file=.env.production.local server/seed.ts --reset
+```
 
 ### Docker / Render (постоянный процесс и диск)
 Render → **New → Blueprint** → репозиторий (`render.yaml`). Секреты: `SESSION_SECRET`, `DEMO_PASSWORD`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`. Для постоянного хранения — Persistent Disk и `DATABASE_PATH`.
@@ -80,7 +85,7 @@ Render → **New → Blueprint** → репозиторий (`render.yaml`). С�
 
 ## Telegram-бот для родителей (бонус)
 
-1. Создайте бота у @BotFather, задайте `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_USERNAME` — бот запускается вместе с сервером (long polling, нужен постоянно работающий процесс: Docker/Render или локально, не Vercel).
+1. Создайте бота у @BotFather, задайте `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` и `TELEGRAM_WEBHOOK_SECRET` (≥ 16 случайных символов). На Vercel зарегистрируйте webhook: `node scripts/telegram-webhook.mjs https://proweb-crm.vercel.app` (с этими переменными в окружении). Локально/в Docker бот работает через long polling автоматически.
 2. Профиль студента → **Родители и Telegram** → добавьте родителя → «Код для Telegram».
 3. Родитель отправляет боту `/start КОД`. Команды: `/schedule`, `/balance`. При отметке «Не был» родителю приходит уведомление.
 

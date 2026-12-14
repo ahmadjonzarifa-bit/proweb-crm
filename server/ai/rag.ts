@@ -59,20 +59,22 @@ export function chunkDocument(content: string, target = 700): { heading: string;
   return chunks;
 }
 
-export function reindexDocument(db: DB, docId: number, content: string) {
-  run(db, 'DELETE FROM kb_chunks WHERE document_id = ?', docId);
-  chunkDocument(content).forEach((c, i) => run(db, 'INSERT INTO kb_chunks (document_id, idx, heading, text) VALUES (?,?,?,?)', docId, i, c.heading, c.text));
+export async function reindexDocument(db: DB, docId: number, content: string) {
+  await run(db, 'DELETE FROM kb_chunks WHERE document_id = ?', docId);
+  const chunks = chunkDocument(content);
+  for (let i = 0; i < chunks.length; i++)
+    await run(db, 'INSERT INTO kb_chunks (document_id, idx, heading, text) VALUES (?,?,?,?)', docId, i, chunks[i].heading, chunks[i].text);
   invalidateKb(db);
 }
 
 // ---------- BM25 index ----------
 interface Chunk { id: number; document_id: number; title: string; heading: string; text: string; terms: string[] }
 interface Index { chunks: Chunk[]; df: Map<string, number>; tf: Map<string, number>[]; avgdl: number; vocab: string[] }
-const cache = new WeakMap<DB, Index>();
+const cache = new WeakMap<DB, { index: Index; at: number }>();
 export const invalidateKb = (db: DB) => cache.delete(db);
 
-function buildIndex(db: DB): Index {
-  const rows = all<any>(db, `SELECT c.id, c.document_id, d.title, c.heading, c.text FROM kb_chunks c
+async function buildIndex(db: DB): Promise<Index> {
+  const rows = await all<any>(db, `SELECT c.id, c.document_id, d.title, c.heading, c.text FROM kb_chunks c
     JOIN kb_documents d ON d.id = c.document_id WHERE d.is_published = 1 ORDER BY c.document_id, c.idx`);
   const chunks: Chunk[] = rows.map((r) => ({ ...r, terms: tokenize(`${r.title} ${r.heading} ${r.text}`) }));
   const df = new Map<string, number>();
@@ -85,7 +87,15 @@ function buildIndex(db: DB): Index {
   const avgdl = chunks.reduce((s, c) => s + c.terms.length, 0) / Math.max(1, chunks.length);
   return { chunks, df, tf, avgdl, vocab: [...df.keys()] };
 }
-const getIndex = (db: DB) => { let i = cache.get(db); if (!i) { i = buildIndex(db); cache.set(db, i); } return i; };
+/** Index is cached per DB handle and rebuilt after any KB change on this instance (others rebuild after KB_CACHE_MS). */
+const KB_CACHE_MS = 60_000;
+const getIndex = async (db: DB): Promise<Index> => {
+  const c = cache.get(db);
+  if (c && Date.now() - c.at < KB_CACHE_MS) return c.index;
+  const index = await buildIndex(db);
+  cache.set(db, { index, at: Date.now() });
+  return index;
+};
 
 /** Vocabulary terms matching a query term: exact, synonyms, or prefix (≥4 chars). */
 function expand(idx: Index, q: string): string[] {
@@ -101,8 +111,8 @@ function expand(idx: Index, q: string): string[] {
 export interface Hit { chunk_id: number; document_id: number; title: string; heading: string; text: string; score: number }
 export const MIN_SCORE = 0.8;
 
-export function search(db: DB, question: string, k = 4): { hits: Hit[]; coverage: number; terms: number } {
-  const idx = getIndex(db);
+export async function search(db: DB, question: string, k = 4): Promise<{ hits: Hit[]; coverage: number; terms: number }> {
+  const idx = await getIndex(db);
   const qTerms = [...new Set(tokenize(question))];
   if (!qTerms.length || !idx.chunks.length) return { hits: [], coverage: 0, terms: qTerms.length };
   const N = idx.chunks.length, k1 = 1.2, b = 0.75;
@@ -127,7 +137,7 @@ export function search(db: DB, question: string, k = 4): { hits: Hit[]; coverage
 }
 
 /** Relevance gate: enough query terms covered and top score above threshold. */
-export function relevant(r: ReturnType<typeof search>) {
+export function relevant(r: Awaited<ReturnType<typeof search>>) {
   const need = Math.max(1, Math.ceil(r.terms * 0.6));
   return r.hits.length > 0 && r.hits[0].score >= MIN_SCORE && Math.round(r.coverage * r.terms) >= need;
 }
@@ -167,10 +177,10 @@ function extractive(question: string, hits: Hit[]): string {
 
 export async function consult(db: DB, question: string, ip = ''): Promise<ConsultAnswer> {
   const q = question.trim().slice(0, 1000);
-  const r = search(db, q);
+  const r = await search(db, q);
   const logIt = (found: boolean, mode: string) => run(db, 'INSERT INTO ai_logs (user_id, channel, question, tools, denied, mode, created_at) VALUES (NULL,?,?,?,?,?,?)',
     'consultant', q.slice(0, 500), found ? `hits:${r.hits.length}` : 'no_hits', 0, mode, nowIso());
-  if (!relevant(r)) { logIt(false, 'gate'); return { answer: NOT_FOUND, found: false, sources: [], mode: aiEnabled() ? 'claude' : 'offline' }; }
+  if (!relevant(r)) { await logIt(false, 'gate'); return { answer: NOT_FOUND, found: false, sources: [], mode: aiEnabled() ? 'claude' : 'offline' }; }
 
   const sources = r.hits.map((h, i) => ({ n: i + 1, document_id: h.document_id, title: h.title, heading: h.heading, excerpt: h.text.length > 320 ? h.text.slice(0, 317) + '…' : h.text }));
   if (aiEnabled()) {
@@ -180,14 +190,14 @@ export async function consult(db: DB, question: string, ip = ''): Promise<Consul
       const text = resp.stop_reason === 'refusal' ? NOT_FOUND : textOf(resp.content);
       const notFound = !text || text.includes('нет информации');
       const cited = new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
-      logIt(!notFound, 'claude');
+      await logIt(!notFound, 'claude');
       if (notFound) return { answer: NOT_FOUND, found: false, sources: [], mode: 'claude' };
       return { answer: text, found: true, sources: cited.size ? sources.filter((s) => cited.has(s.n)) : sources, mode: 'claude' };
     } catch (e: any) {
       console.error('[consultant] Claude API error, extractive fallback:', e?.status || '', e?.message || e);
     }
   }
-  logIt(true, 'offline');
+  await logIt(true, 'offline');
   const answer = extractive(q, r.hits);
   const cited = new Set([...answer.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
   return { answer, found: true, sources: sources.filter((s) => cited.has(s.n)), mode: 'offline' };

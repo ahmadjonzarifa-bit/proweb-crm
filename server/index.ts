@@ -4,10 +4,10 @@ import { seedDemo } from './seed.ts';
 import { aiEnabled, AI_MODEL } from './ai/claude.ts';
 import { startTelegramBot } from './telegram/bot.ts';
 
-const db = openDb();
-if (!get(db, 'SELECT id FROM users LIMIT 1')) {
+const db = await openDb();
+if (!await get(db, 'SELECT id FROM users LIMIT 1')) {
   console.log('[seed] Empty database — loading demo data');
-  seedDemo(db);
+  await seedDemo(db);
 }
 const port = Number(process.env.PORT || 3000);
 createApp(db, { serveStatic: true }).listen(port, () => {

@@ -18,11 +18,13 @@ CRM учебного центра PROWEB (аттестационный прое�
 | Smoke после деплоя | `DEMO_PASSWORD=… npm run smoke -- https://url` |
 | MCP-сервер | `CRM_URL=… CRM_TOKEN=… npm run mcp` |
 | Сборка для Vercel | `npm run build:vercel` (→ `.vercel/output`) |
+| Сид продакшен-БД | `vercel env pull .env.production.local` → `node --env-file=.env.production.local server/seed.ts --reset` |
+| Webhook Telegram | `TELEGRAM_BOT_TOKEN=… TELEGRAM_WEBHOOK_SECRET=… node scripts/telegram-webhook.mjs <url>` |
 
 Node ≥ 24: TypeScript сервера запускается напрямую (type stripping). Поэтому в `server/`, `mcp/`, `tests/`: **без enum, namespace, parameter properties**; импорты с расширением `.ts`; типы — через `import type`.
 
 ## Структура
-- `server/db.ts` — SQLite (`node:sqlite`), `tx()`, `audit()`, часы (`setNow` для тестов).
+- `server/db.ts` — **асинхронный** интерфейс БД: Turso/libSQL в продакшене, `node:sqlite` локально и в тестах. Все `get/all/run/audit/tx` возвращают Promise — всегда `await`. Внутри `tx(db, async (db) => …)` используй только `db` из колбэка. Часы — `setNow` для тестов.
 - `server/schema.sql` — схема. Изменения схемы — только идемпотентные (`IF NOT EXISTS`), обновить SPEC §3.
 - `server/rbac.ts` — **матрица прав** (PRD §3.3) и scope «своего». Любой новый эндпоинт: `requirePerm(...)` + проверка scope.
 - `server/services/*` — бизнес-правила BR-*. Роуты (`server/routes/*`) тонкие.

@@ -4,6 +4,8 @@ export const AI_MODEL = () => process.env.AI_MODEL || 'claude-opus-5-5';
 export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY && process.env.AI_DISABLED !== '1';
 
 let client: Anthropic | null = null;
+/** Test hook: inject a fake client (tests/claude-loop.test.ts). */
+export function setClientForTests(c: unknown) { client = c as Anthropic | null; }
 export function getClient(): Anthropic {
   if (!client) client = new Anthropic({ timeout: 60_000, maxRetries: 1 });
   return client;
@@ -25,7 +27,7 @@ export async function createMessage(params: { system: string; messages: any[]; t
     fallbacks: 'default',
   };
   if (params.tools?.length) body.tools = params.tools;
-  return (await getClient().beta.messages.create(body)) as any;
+  return ((await getClient()).beta.messages.create(body)) as any;
 }
 
 export const textOf = (content: any[]) =>

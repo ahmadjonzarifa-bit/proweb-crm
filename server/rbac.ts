@@ -41,42 +41,42 @@ export const permissionsOf = (role: Role) =>
   (Object.keys(PERMISSIONS) as Permission[]).filter((p) => (PERMISSIONS[p] as readonly Role[]).includes(role));
 
 // ---- Scope: what is "own" (PRD §3.2) ----
-export const teacherGroupIds = (db: DB, user: AuthUser): number[] =>
-  all<{ id: number }>(db, 'SELECT id FROM groups WHERE teacher_id = ?', user.id).map((r) => r.id);
+export const teacherGroupIds = async (db: DB, user: AuthUser): Promise<number[]> =>
+  (await all<{ id: number }>(db, 'SELECT id FROM groups WHERE teacher_id = ?', user.id)).map((r) => r.id);
 
 /** null = no restriction (admin/manager). */
-export function groupScope(db: DB, user: AuthUser): number[] | null {
+export async function groupScope(db: DB, user: AuthUser): Promise<number[] | null> {
   if (user.role === 'admin' || user.role === 'manager') return null;
-  if (user.role === 'teacher') return teacherGroupIds(db, user);
+  if (user.role === 'teacher') return await teacherGroupIds(db, user);
   if (!user.student_id) return [];
-  return all<{ group_id: number }>(db, 'SELECT DISTINCT group_id FROM enrollments WHERE student_id = ?', user.student_id).map((r) => r.group_id);
+  return (await all<{ group_id: number }>(db, 'SELECT DISTINCT group_id FROM enrollments WHERE student_id = ?', user.student_id)).map((r) => r.group_id);
 }
 
-export function assertGroupVisible(db: DB, user: AuthUser, groupId: number) {
-  const exists = get(db, 'SELECT id FROM groups WHERE id = ?', groupId);
+export async function assertGroupVisible(db: DB, user: AuthUser, groupId: number) {
+  const exists = await get(db, 'SELECT id FROM groups WHERE id = ?', groupId);
   if (!exists) throw notFound('Группа не найдена');
-  const scope = groupScope(db, user);
+  const scope = await groupScope(db, user);
   if (scope && !scope.includes(groupId)) throw notFound('Группа не найдена');
 }
 
 /** Student ids visible to user; null = all. Teachers: students actively enrolled in their groups. */
-export function studentScope(db: DB, user: AuthUser): number[] | null {
+export async function studentScope(db: DB, user: AuthUser): Promise<number[] | null> {
   if (user.role === 'admin' || user.role === 'manager') return null;
   if (user.role === 'student') return user.student_id ? [user.student_id] : [];
-  return all<{ student_id: number }>(db,
+  return (await all<{ student_id: number }>(db,
     `SELECT DISTINCT e.student_id FROM enrollments e JOIN groups g ON g.id = e.group_id
-     WHERE g.teacher_id = ? AND e.status = 'active'`, user.id).map((r) => r.student_id);
+     WHERE g.teacher_id = ? AND e.status = 'active'`, user.id)).map((r) => r.student_id);
 }
 
-export function assertStudentVisible(db: DB, user: AuthUser, studentId: number) {
-  const scope = studentScope(db, user);
-  const exists = get(db, 'SELECT id FROM students WHERE id = ?', studentId);
+export async function assertStudentVisible(db: DB, user: AuthUser, studentId: number) {
+  const scope = await studentScope(db, user);
+  const exists = await get(db, 'SELECT id FROM students WHERE id = ?', studentId);
   if (!exists || (scope && !scope.includes(studentId))) throw notFound('Студент не найден');
 }
 
 /** Finance of a student: admin/manager or the student themself (BR-050). */
-export function assertFinanceVisible(db: DB, user: AuthUser, studentId: number) {
-  if (can(user, 'finance.read')) { assertStudentVisible(db, user, studentId); return; }
+export async function assertFinanceVisible(db: DB, user: AuthUser, studentId: number) {
+  if (can(user, 'finance.read')) { await assertStudentVisible(db, user, studentId); return; }
   if (user.role === 'student' && user.student_id === studentId) return;
   if (user.role === 'student') throw notFound('Студент не найден');
   throw forbidden('Финансовые данные недоступны для вашей роли');

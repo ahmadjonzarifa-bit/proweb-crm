@@ -37,20 +37,20 @@ function secret() {
 }
 const sign = (payload: string, pwVersion: number) => createHmac('sha256', secret()).update(`${payload}|${pwVersion}`).digest('base64url');
 
-export function createSession(db: DB, userId: number): string {
-  const u = get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ?', userId)!;
+export async function createSession(db: DB, userId: number): Promise<string> {
+  const u = (await get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ?', userId))!;
   const payload = `v1.${userId}.${now().getTime() + SESSION_HOURS * 3600_000}.${randomBytes(9).toString('base64url')}`;
   return `${payload}.${sign(payload, u.pw_version)}`;
 }
 
 /** Returns user id (and whether the cookie should be refreshed) or null. */
-export function verifySession(db: DB, token: string): { userId: number; refresh: boolean } | null {
+export async function verifySession(db: DB, token: string): Promise<{ userId: number; refresh: boolean } | null> {
   const parts = token.split('.');
   if (parts.length !== 5 || parts[0] !== 'v1') return null;
   const [, uid, exp] = parts;
   const userId = Number(uid), expMs = Number(exp);
   if (!Number.isInteger(userId) || !Number.isFinite(expMs) || expMs < now().getTime()) return null;
-  const u = get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ? AND is_active = 1', userId);
+  const u = await get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ? AND is_active = 1', userId);
   if (!u) return null;
   const expected = Buffer.from(sign(parts.slice(0, 4).join('.'), u.pw_version));
   const got = Buffer.from(parts[4]);
@@ -74,33 +74,35 @@ export function parseCookies(header: string | undefined): Record<string, string>
 const USER_SQL = `SELECT u.id, u.email, u.role, u.full_name, s.id AS student_id
   FROM users u LEFT JOIN students s ON s.user_id = u.id WHERE u.id = ? AND u.is_active = 1`;
 
-export function loadUser(db: DB, id: number): AuthUser | undefined {
-  return get<AuthUser>(db, USER_SQL, id);
+export async function loadUser(db: DB, id: number): Promise<AuthUser | undefined> {
+  return await get<AuthUser>(db, USER_SQL, id);
 }
 
 /** Resolves req.user from session cookie or (for /api/tools) Bearer API token. Never throws. */
 export function authenticate(db: DB) {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    try {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (token) {
-      const v = verifySession(db, token);
-      const user = v && loadUser(db, v.userId);
+      const v = await verifySession(db, token);
+      const user = v && await loadUser(db, v.userId);
       if (v && user) {
         req.user = user; req.authVia = 'session';
-        if (v.refresh) res.cookie(COOKIE, createSession(db, user.id), cookieOptions()); // sliding expiration
+        if (v.refresh) res.cookie(COOKIE, await createSession(db, user.id), cookieOptions()); // sliding expiration
       }
     }
     const authz = req.headers.authorization;
     if (!req.user && authz?.startsWith('Bearer ') && req.originalUrl.startsWith('/api/tools')) {
-      const row = get<{ id: number; user_id: number }>(db, 'SELECT id, user_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL', sha256(authz.slice(7).trim()));
+      const row = await get<{ id: number; user_id: number }>(db, 'SELECT id, user_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL', sha256(authz.slice(7).trim()));
       if (row) {
-        const user = loadUser(db, row.user_id);
+        const user = await loadUser(db, row.user_id);
         if (user && user.role !== 'student') {
           req.user = user; req.authVia = 'token';
-          run(db, 'UPDATE api_tokens SET last_used_at = ? WHERE id = ?', nowIso(), row.id);
+          await run(db, 'UPDATE api_tokens SET last_used_at = ? WHERE id = ?', nowIso(), row.id);
         }
       }
     }
+    } catch (e) { return next(e); }
     next();
   };
 }
@@ -123,7 +125,8 @@ export const requireRole = (...roles: Role[]) => (req: Request, _res: Response, 
 /** CSRF: mutating API requests must carry X-Requested-With: crm (SPEC §5). Bearer-token calls are exempt. */
 export const csrfGuard = (req: Request, _res: Response, next: NextFunction) => {
   const safe = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
-  if (safe || req.headers['x-requested-with'] === 'crm' || req.headers.authorization?.startsWith('Bearer ')) return next();
+  // Telegram webhook is authenticated by its own secret header (routes/ai.ts)
+  if (safe || req.headers['x-requested-with'] === 'crm' || req.headers.authorization?.startsWith('Bearer ') || req.path === '/telegram/webhook') return next();
   next(new HttpError(403, 'csrf', 'Запрос отклонён (CSRF)'));
 };
 

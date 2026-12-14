@@ -29,8 +29,8 @@ function systemPrompt(user: AuthUser) {
   ].join('\n');
 }
 
-function log(db: DB, user: AuthUser, question: string, tools: string[], denied: boolean, mode: string) {
-  run(db, 'INSERT INTO ai_logs (user_id, channel, question, tools, denied, mode, created_at) VALUES (?,?,?,?,?,?,?)',
+async function log(db: DB, user: AuthUser, question: string, tools: string[], denied: boolean, mode: string) {
+  await run(db, 'INSERT INTO ai_logs (user_id, channel, question, tools, denied, mode, created_at) VALUES (?,?,?,?,?,?,?)',
     user.id, 'assistant', question.slice(0, 500), tools.join(','), denied ? 1 : 0, mode, nowIso());
 }
 
@@ -52,7 +52,7 @@ export async function ask(db: DB, user: AuthUser, history: ChatMsg[]): Promise<A
       console.error('[assistant] Claude API error, falling back to offline mode:', e?.status || '', e?.message || e);
     }
   }
-  const out = askOffline(db, user, question);
+  const out = await askOffline(db, user, question);
   log(db, user, question, out.tools_used.map((t) => t.name), out.denied, 'offline');
   return out;
 }
@@ -71,13 +71,14 @@ async function askClaude(db: DB, user: AuthUser, history: ChatMsg[]): Promise<As
       return { reply: textOf(response.content) || 'Не удалось сформировать ответ.', tools_used: used, mode: 'claude', denied };
     }
     messages.push({ role: 'assistant', content: response.content });
-    const results = calls.map((c: any) => {
-      const r = executeTool(db, user, c.name, c.input);
+    const results = [];
+    for (const c of calls as any[]) {
+      const r = await executeTool(db, user, c.name, c.input);
       const def = TOOLS.find((t) => t.name === c.name);
       used.push({ name: c.name, label: def?.label || c.name, denied: !!r.denied });
       if (r.denied) denied = true;
-      return { type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(r.denied ? { denied: true, ...(r.result as object) } : r.result), is_error: !r.ok };
-    });
+      results.push({ type: 'tool_result', tool_use_id: c.id, content: JSON.stringify(r.denied ? { denied: true, ...(r.result as object) } : r.result), is_error: !r.ok });
+    }
     messages.push({ role: 'user', content: results });
   }
   return { reply: 'Запрос оказался слишком сложным. Попробуйте сформулировать его проще.', tools_used: used, mode: 'claude', denied };
@@ -104,8 +105,8 @@ export function detectIntent(q: string): Intent {
 }
 const FINANCE: Intent[] = ['debtors', 'balance', 'payments', 'funnel'];
 
-function groupMention(db: DB, q: string): string | null {
-  const names = all<{ name: string }>(db, 'SELECT name FROM groups').map((g) => g.name).sort((a, b) => b.length - a.length);
+async function groupMention(db: DB, q: string): Promise<string | null> {
+  const names = (await all<{ name: string }>(db, 'SELECT name FROM groups')).map((g) => g.name).sort((a, b) => b.length - a.length);
   const nq = norm(q);
   const hit = names.find((n) => nq.includes(norm(n)));
   if (hit) return hit;
@@ -113,11 +114,11 @@ function groupMention(db: DB, q: string): string | null {
   return m ? m[1] : null;
 }
 
-export function askOffline(db: DB, user: AuthUser, q: string): AssistantReply {
+export async function askOffline(db: DB, user: AuthUser, q: string): Promise<AssistantReply> {
   const intent = detectIntent(q);
   const used: AssistantReply['tools_used'] = [];
-  const call = (name: string, input: any) => {
-    const r = executeTool(db, user, name, input);
+  const call = async (name: string, input: any) => {
+    const r = await executeTool(db, user, name, input);
     used.push({ name, label: TOOLS.find((t) => t.name === name)?.label || name, denied: !!r.denied });
     return r;
   };
@@ -126,11 +127,11 @@ export function askOffline(db: DB, user: AuthUser, q: string): AssistantReply {
   const problem = (r: any) => r.ambiguous ? `Уточните, пожалуйста: найдено несколько вариантов — ${r.candidates.join(', ')}.` : r.error ? `${r.error}.${r.available?.length ? ' Доступные группы: ' + r.available.join(', ') + '.' : ''}` : null;
 
   if (FINANCE.includes(intent) && !can(user, 'finance.read')) return deny(intent === 'funnel' ? 'Данные о лидах' : 'Финансовые данные');
-  const group = groupMention(db, q);
+  const group = await groupMention(db, q);
 
   switch (intent) {
     case 'debtors': {
-      const r: any = call('debtors', group ? { group } : {}).result;
+      const r: any = (await call('debtors', group ? { group } : {})).result;
       if (problem(r)) return done(problem(r)!);
       if (!r.count) return done(`На ${d(r.as_of)} должников ${r.group ? `в группе ${r.group} ` : ''}нет.`);
       return done(`Должники${r.group ? ` группы ${r.group}` : ''} на ${d(r.as_of)} (${r.count}, всего ${fmt(r.total_debt)}):\n` +
@@ -138,22 +139,22 @@ export function askOffline(db: DB, user: AuthUser, q: string): AssistantReply {
     }
     case 'balance': {
       const name = q.replace(/.*(баланс|заплатил|оплатил|внес)\s*/i, '').replace(/[?.!]/g, '').trim();
-      const r: any = call('student_balance', { student: name }).result;
+      const r: any = (await call('student_balance', { student: name })).result;
       if (problem(r)) return done(problem(r)!);
       return done(`${r.student} на ${d(r.as_of)}: начислено ${fmt(r.charged)}, оплачено ${fmt(r.paid)}. ${r.debt ? `Долг ${fmt(r.debt)}.` : r.credit ? `Переплата ${fmt(r.credit)}.` : 'Задолженности нет.'}`);
     }
     case 'payments': {
-      const r: any = call('payments_summary', {}).result;
+      const r: any = (await call('payments_summary', {})).result;
       return done(`С ${d(r.from)} по ${d(r.to)}: поступило ${fmt(r.received)} (${r.payments_count} ${pl(r.payments_count, 'платёж', 'платежа', 'платежей')}), начислено ${fmt(r.charged)}.`);
     }
     case 'funnel': {
-      const r: any = call('lead_funnel', {}).result;
+      const r: any = (await call('lead_funnel', {})).result;
       const b = r.by_stage;
       return done(`Лиды с ${d(r.from)} по ${d(r.to)}: всего ${r.total}. Новые — ${b.new}, связались — ${b.contacted}, пробный урок — ${b.trial}, оплатили — ${b.paid}, отказ — ${b.lost}. Конверсия в оплату: ${r.conversion ?? 0}%.`);
     }
     case 'attendance': {
       if (!group) return done('Уточните группу, например: «Кто пропускал занятия в группе AI-1?»');
-      const r: any = call('attendance_report', { group }).result;
+      const r: any = (await call('attendance_report', { group })).result;
       if (problem(r)) return done(problem(r)!);
       const abs = r.students.filter((s: any) => s.absent > 0);
       if (!r.students.length) return done(`В группе ${r.group} с ${d(r.from)} по ${d(r.to)} посещаемость не отмечалась.`);
@@ -161,19 +162,19 @@ export function askOffline(db: DB, user: AuthUser, q: string): AssistantReply {
       return done(`Пропуски в группе ${r.group} с ${d(r.from)} по ${d(r.to)}:\n` + abs.map((s: any) => `• ${s.full_name} — ${s.absent} ${pl(s.absent, 'пропуск', 'пропуска', 'пропусков')}, посещаемость ${s.rate}%`).join('\n'));
     }
     case 'schedule': {
-      const r: any = call('schedule', group ? { group } : {}).result;
+      const r: any = (await call('schedule', group ? { group } : {})).result;
       if (problem(r)) return done(problem(r)!);
       if (!r.lessons.length) return done(`С ${d(r.from)} по ${d(r.to)} занятий нет.`);
       return done(`Занятия с ${d(r.from)} по ${d(r.to)}:\n` + r.lessons.slice(0, 15).map((l: any) => `• ${d(l.date)}, ${l.time} — ${l.group} (${l.classroom}, ${l.teacher})`).join('\n'));
     }
     case 'roster': {
-      if (!group) { const r: any = call('find_groups', {}).result; return done('Ваши группы:\n' + r.groups.map((g: any) => `• ${g.name} — ${g.students} студентов`).join('\n')); }
-      const r: any = call('group_roster', { group }).result;
+      if (!group) { const r: any = (await call('find_groups', {})).result; return done('Ваши группы:\n' + r.groups.map((g: any) => `• ${g.name} — ${g.students} студентов`).join('\n')); }
+      const r: any = (await call('group_roster', { group })).result;
       if (problem(r)) return done(problem(r)!);
       return done(`Группа ${r.group}: ${r.count} ${pl(r.count, 'студент', 'студента', 'студентов')}.\n` + r.students.map((s: any) => `• ${s.full_name}${s.phone ? `, ${s.phone}` : ''}`).join('\n'));
     }
     case 'groups': {
-      const r: any = call('find_groups', group ? { query: group } : {}).result;
+      const r: any = (await call('find_groups', group ? { query: group } : {})).result;
       if (!r.groups.length) return done('Группы не найдены.');
       return done(r.groups.map((g: any) => `• ${g.name} — ${g.course}, ${g.teacher}, ${g.days} ${g.start_time}–${g.end_time}, ауд. ${g.classroom}, ${g.students}/${g.capacity}`).join('\n'));
     }
