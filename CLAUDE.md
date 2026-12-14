@@ -17,6 +17,7 @@ CRM учебного центра PROWEB (аттестационный прое�
 | Проверка типов | `npm run typecheck` |
 | Smoke после деплоя | `DEMO_PASSWORD=… npm run smoke -- https://url` |
 | MCP-сервер | `CRM_URL=… CRM_TOKEN=… npm run mcp` |
+| Сборка для Vercel | `npm run build:vercel` (→ `.vercel/output`) |
 
 Node ≥ 24: TypeScript сервера запускается напрямую (type stripping). Поэтому в `server/`, `mcp/`, `tests/`: **без enum, namespace, parameter properties**; импорты с расширением `.ts`; типы — через `import type`.
 

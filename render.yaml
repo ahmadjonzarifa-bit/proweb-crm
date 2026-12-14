@@ -10,6 +10,8 @@ services:
         value: production
       - key: APP_TZ
         value: Asia/Tashkent
+      - key: SESSION_SECRET
+        generateValue: true
       - key: DEMO_PASSWORD
         sync: false
       - key: ANTHROPIC_API_KEY

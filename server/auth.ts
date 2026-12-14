@@ -1,4 +1,4 @@
-import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import { get, run, nowIso, now, type DB } from './db.ts';
 import { HttpError, forbidden } from './http.ts';
@@ -21,13 +21,41 @@ export function verifyPassword(password: string, stored: string): boolean {
 }
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
-export function createSession(db: DB, userId: number): string {
-  const token = randomBytes(32).toString('hex');
-  const expires = new Date(now().getTime() + SESSION_HOURS * 3600_000).toISOString();
-  run(db, 'INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (?,?,?,?)', sha256(token), userId, expires, nowIso());
-  return token;
+/**
+ * Stateless signed session cookie (works on serverless/multi-instance hosting such as Vercel).
+ * Format: v1.<userId>.<expiresMs>.<nonce>.<hmac>. The HMAC also covers the user's password hash,
+ * so changing the password invalidates every existing session; deactivated users are rejected on load.
+ */
+let devSecret: string | null = null;
+function secret() {
+  const s = process.env.SESSION_SECRET;
+  if (s && s.length >= 32) return s;
+  if (process.env.NODE_ENV === 'production') throw new Error('SESSION_SECRET (>= 32 chars) is required in production');
+  if (!devSecret) { devSecret = randomBytes(32).toString('hex'); console.warn('[auth] SESSION_SECRET not set — using a random per-process secret (dev only)'); }
+  return devSecret;
 }
-export const destroySession = (db: DB, token: string) => run(db, 'DELETE FROM sessions WHERE id = ?', sha256(token));
+const sign = (payload: string, pwHash: string) => createHmac('sha256', secret()).update(`${payload}|${pwHash}`).digest('base64url');
+
+export function createSession(db: DB, userId: number): string {
+  const u = get<{ password_hash: string }>(db, 'SELECT password_hash FROM users WHERE id = ?', userId)!;
+  const payload = `v1.${userId}.${now().getTime() + SESSION_HOURS * 3600_000}.${randomBytes(9).toString('base64url')}`;
+  return `${payload}.${sign(payload, u.password_hash)}`;
+}
+
+/** Returns user id (and whether the cookie should be refreshed) or null. */
+export function verifySession(db: DB, token: string): { userId: number; refresh: boolean } | null {
+  const parts = token.split('.');
+  if (parts.length !== 5 || parts[0] !== 'v1') return null;
+  const [, uid, exp] = parts;
+  const userId = Number(uid), expMs = Number(exp);
+  if (!Number.isInteger(userId) || !Number.isFinite(expMs) || expMs < now().getTime()) return null;
+  const u = get<{ password_hash: string }>(db, 'SELECT password_hash FROM users WHERE id = ? AND is_active = 1', userId);
+  if (!u) return null;
+  const expected = Buffer.from(sign(parts.slice(0, 4).join('.'), u.password_hash));
+  const got = Buffer.from(parts[4]);
+  if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
+  return { userId, refresh: expMs - now().getTime() < (SESSION_HOURS - 1) * 3600_000 };
+}
 
 export function cookieOptions() {
   return { httpOnly: true, sameSite: 'lax' as const, secure: process.env.NODE_ENV === 'production', maxAge: SESSION_HOURS * 3600_000, path: '/' };
@@ -54,18 +82,11 @@ export function authenticate(db: DB) {
   return (req: Request, res: Response, next: NextFunction) => {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (token) {
-      const s = get<{ user_id: number; expires_at: string }>(db, 'SELECT user_id, expires_at FROM sessions WHERE id = ?', sha256(token));
-      if (s && s.expires_at > nowIso()) {
-        const user = loadUser(db, s.user_id);
-        if (user) {
-          req.user = user; req.authVia = 'session';
-          // sliding expiration
-          const expires = new Date(now().getTime() + SESSION_HOURS * 3600_000).toISOString();
-          run(db, 'UPDATE sessions SET expires_at = ? WHERE id = ?', expires, sha256(token));
-          res.cookie(COOKIE, token, cookieOptions());
-        }
-      } else if (s) {
-        destroySession(db, token);
+      const v = verifySession(db, token);
+      const user = v && loadUser(db, v.userId);
+      if (v && user) {
+        req.user = user; req.authVia = 'session';
+        if (v.refresh) res.cookie(COOKIE, createSession(db, user.id), cookieOptions()); // sliding expiration
       }
     }
     const authz = req.headers.authorization;

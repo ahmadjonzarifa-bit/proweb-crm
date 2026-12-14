@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,11 +9,16 @@ export type Row = Record<string, any>;
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-export function openDb(path = process.env.DATABASE_PATH || './data/crm.db'): DB {
+/** Serverless (Vercel): only /tmp is writable; each instance seeds its own demo DB. */
+export const defaultDbPath = () => process.env.DATABASE_PATH || (process.env.VERCEL ? '/tmp/crm.db' : './data/crm.db');
+/** schema.sql lives next to this file in the repo, or next to the bundle in a serverless build. */
+const schemaPath = () => [join(here, 'schema.sql'), join(here, 'server', 'schema.sql')].find((p) => existsSync(p))!;
+
+export function openDb(path = defaultDbPath()): DB {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
-  db.exec(readFileSync(join(here, 'schema.sql'), 'utf8'));
+  db.exec(readFileSync(schemaPath(), 'utf8'));
   db.exec('PRAGMA user_version = 1');
   return db;
 }

@@ -38,20 +38,25 @@ npm run start:local      # http://localhost:3000
 ## Тесты
 
 ```powershell
-npm test          # 44 теста: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
+npm test          # 45 тестов: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
 npm run typecheck
 ```
 
 Идентификаторы тестов (`TEST-BILL-01` …) соответствуют критериям приёмки PRD §8 и матрице трассировки SPEC §13.
 
-## Деплой (Render)
+## Деплой
 
-1. Запушьте репозиторий на GitHub.
-2. Render → **New → Blueprint** → выберите репозиторий (`render.yaml`, Docker).
-3. В панели задайте секреты: `DEMO_PASSWORD`, при наличии `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`.
-4. После деплоя: `$env:DEMO_PASSWORD="…"; npm run smoke -- https://<ваш-сервис>.onrender.com`.
+### Vercel (основной)
+Проект подключён к Vercel: каждый push в `main` деплоится автоматически. Сборка — `scripts/build-vercel.mjs` (Build Output API: статика SPA + одна Node-функция для `/api/*`).
 
-На бесплатном тарифе диск эфемерный: после перезапуска БД пересоздаётся из демо-сида. Для постоянного хранения подключите Persistent Disk и укажите `DATABASE_PATH`.
+Переменные окружения в Vercel → Settings → Environment Variables: `SESSION_SECRET` (≥ 32 символа), `DEMO_PASSWORD`, при наличии `ANTHROPIC_API_KEY`.
+
+Ограничения бессерверного режима: демо-БД создаётся заново в каждом экземпляре функции при холодном старте, поэтому внесённые изменения могут пропадать через некоторое время простоя; Telegram-бот на Vercel не работает (нужен постоянно запущенный процесс).
+
+### Docker / Render (постоянный процесс и диск)
+Render → **New → Blueprint** → репозиторий (`render.yaml`). Секреты: `SESSION_SECRET`, `DEMO_PASSWORD`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`. Для постоянного хранения — Persistent Disk и `DATABASE_PATH`.
+
+После любого деплоя: `$env:DEMO_PASSWORD="…"; npm run smoke -- https://<адрес>`.
 
 ## MCP-сервер (бонус)
 
@@ -75,7 +80,7 @@ npm run typecheck
 
 ## Telegram-бот для родителей (бонус)
 
-1. Создайте бота у @BotFather, задайте `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_USERNAME` — бот запускается вместе с сервером (long polling).
+1. Создайте бота у @BotFather, задайте `TELEGRAM_BOT_TOKEN` и `TELEGRAM_BOT_USERNAME` — бот запускается вместе с сервером (long polling, нужен постоянно работающий процесс: Docker/Render или локально, не Vercel).
 2. Профиль студента → **Родители и Telegram** → добавьте родителя → «Код для Telegram».
 3. Родитель отправляет боту `/start КОД`. Команды: `/schedule`, `/balance`. При отметке «Не был» родителю приходит уведомление.
 

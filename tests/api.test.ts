@@ -104,6 +104,21 @@ test('API token (MCP) works only for /api/tools and respects role', async () => 
   assert.equal((await req('GET', '/students', { bearer: t.body.token })).status, 401, 'token is not a session');
 });
 
+test('session cookie: tampering rejected; password change invalidates old sessions', async () => {
+  const c = await login('admin@t.uz');
+  const [name, value] = c.split('=');
+  const parts = decodeURIComponent(value).split('.');
+  const forged = [parts[0], String(f.student.id), ...parts.slice(2)].join('.');
+  assert.equal((await req('GET', '/auth/me', { cookie: `${name}=${encodeURIComponent(forged)}` })).status, 401, 'user id swap breaks signature');
+  const r1 = await req('POST', '/auth/login', { body: { email: 'manager@t.uz', password: PASSWORD } });
+  const r2 = await req('POST', '/auth/login', { body: { email: 'manager@t.uz', password: PASSWORD } });
+  const ch = await req('POST', '/auth/password', { cookie: r1.cookie, body: { current: PASSWORD, next: 'new-password-2' } });
+  assert.equal(ch.status, 200);
+  assert.equal((await req('GET', '/auth/me', { cookie: r2.cookie })).status, 401, 'other session invalidated');
+  assert.equal((await req('GET', '/auth/me', { cookie: ch.cookie })).status, 200, 'current session re-issued');
+  delete cookies['manager@t.uz'];
+});
+
 test('TEST-AUTH-05 brute force → 429 after 10 failures', async () => {
   for (let i = 0; i < 10; i++) assert.equal((await req('POST', '/auth/login', { body: { email: 'admin@t.uz', password: 'wrong' } })).status, 401);
   assert.equal((await req('POST', '/auth/login', { body: { email: 'admin@t.uz', password: PASSWORD } })).status, 429);

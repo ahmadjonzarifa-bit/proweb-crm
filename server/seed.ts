@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDb, run, get, all, nowIso, today, addDays, weekday, normPhone, type DB } from './db.ts';
+import { openDb, defaultDbPath, run, get, all, nowIso, today, addDays, weekday, normPhone, type DB } from './db.ts';
 import { hashPassword } from './auth.ts';
 import { chargeEnrollment } from './services/billing.ts';
 import { parseDays } from './services/schedule.ts';
@@ -168,8 +168,8 @@ export function seedDemo(db: DB, opts: { password?: string; quiet?: boolean } = 
     run(db, 'INSERT INTO parents (student_id, full_name, phone, created_at) VALUES (?,?,?,?)', demoStudentId, 'Родитель демо-студента', '+998 90 555 00 00', ts);
 
     // Knowledge base
-    const kdir = join(here, '..', 'knowledge');
-    if (existsSync(kdir)) {
+    const kdir = [join(here, '..', 'knowledge'), join(here, 'knowledge')].find((d) => existsSync(d)) || '';
+    if (kdir) {
       for (const f of readdirSync(kdir).filter((x) => /\.(md|txt)$/.test(x)).sort()) {
         const content = readFileSync(join(kdir, f), 'utf8');
         const title = (content.match(/^#\s+(.+)/m)?.[1] || f).replace(/\s*\(демонстрационный документ\)/i, '');
@@ -188,7 +188,7 @@ export function seedDemo(db: DB, opts: { password?: string; quiet?: boolean } = 
 
 // CLI: node server/seed.ts --reset
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const path = process.env.DATABASE_PATH || './data/crm.db';
+  const path = defaultDbPath();
   if (process.argv.includes('--reset')) for (const suf of ['', '-wal', '-shm']) if (existsSync(path + suf)) rmSync(path + suf);
   const db = openDb(path);
   if (get(db, 'SELECT id FROM users LIMIT 1')) console.log('[seed] Database is not empty — use --reset');

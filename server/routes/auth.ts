@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import { all, get, run, audit, nowIso, type DB } from '../db.ts';
 import { h, str, oneOf, badRequest, conflict, notFound, idParam, HttpError } from '../http.ts';
-import { createSession, destroySession, cookieOptions, COOKIE, parseCookies, verifyPassword, hashPassword, requireAuth, requirePerm, rateLimiter, sha256, loadUser } from '../auth.ts';
+import { createSession, cookieOptions, COOKIE, verifyPassword, hashPassword, requireAuth, requirePerm, rateLimiter, sha256, loadUser } from '../auth.ts';
 import { permissionsOf, ROLES } from '../rbac.ts';
 
 export function authRoutes(db: DB) {
@@ -27,21 +27,20 @@ export function authRoutes(db: DB) {
   }));
 
   r.post('/auth/logout', h((req, res) => {
-    const token = parseCookies(req.headers.cookie)[COOKIE];
-    if (token) destroySession(db, token);
     res.clearCookie(COOKIE, { path: '/' });
     return { ok: true };
   }));
 
   r.get('/auth/me', requireAuth, h((req) => ({ user: req.user, permissions: permissionsOf(req.user!.role) })));
 
-  r.post('/auth/password', requireAuth, h((req) => {
+  r.post('/auth/password', requireAuth, h((req, res) => {
     const current = str(req.body, 'current', { required: true, max: 200 })!;
     const next = str(req.body, 'next', { required: true, min: 8, max: 200 })!;
     const u = get(db, 'SELECT password_hash FROM users WHERE id = ?', req.user!.id)!;
     if (!verifyPassword(current, u.password_hash)) throw badRequest('Текущий пароль неверен', { field: 'current' });
     run(db, 'UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(next), req.user!.id);
     audit(db, req.user!.id, 'user.password', 'users', req.user!.id);
+    res.cookie(COOKIE, createSession(db, req.user!.id), cookieOptions()); // other sessions are invalidated by the new hash
     return { ok: true };
   }));
 
@@ -81,7 +80,6 @@ export function authRoutes(db: DB) {
     if (id === req.user!.id && (role !== u.role || !isActive)) throw badRequest('Нельзя изменить роль или деактивировать себя');
     run(db, 'UPDATE users SET full_name = ?, phone = ?, role = ?, is_active = ? WHERE id = ?',
       str(req.body, 'full_name', { max: 120 }) ?? u.full_name, str(req.body, 'phone', { max: 30 }) ?? u.phone, role, isActive, id);
-    if (!isActive) run(db, 'DELETE FROM sessions WHERE user_id = ?', id);
     audit(db, req.user!.id, 'user.update', 'users', id, { role, is_active: isActive });
     return { ok: true };
   }));

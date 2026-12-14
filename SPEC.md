@@ -20,9 +20,9 @@
 | Тесты | `node:test` + `node:assert` | Встроено, без зависимостей |
 | MCP (M8) | `@modelcontextprotocol/sdk`, stdio-транспорт | Официальный SDK |
 | Telegram (M8) | Bot API через `fetch`, long polling | Без вебхуков и доп. библиотек |
-| Деплой | Docker → Render (Web Service) | Публичный URL, переменные окружения в панели хостинга |
+| Деплой | **Vercel** (Build Output API: статика SPA + одна Node-функция `/api/*`); альтернатива — Docker → Render | Публичный URL, деплой из GitHub, секреты в панели хостинга |
 
-**Ограничения:** на бесплатном тарифе Render файловая система эфемерна — при перезапуске БД пересоздаётся из демо-сида (приемлемо для демо; для продакшена подключается Persistent Disk и `DATABASE_PATH`).
+**Ограничения:** на Vercel функции бессерверные: БД — файл `/tmp/crm.db` в каждом экземпляре функции, заполняется детерминированным демо-сидом при холодном старте. Изменения живут, пока экземпляр «тёплый», и не видны другим экземплярам; Telegram-бот (long polling) на Vercel не запускается. Для постоянного хранения — Docker/Render с диском (`DATABASE_PATH`) или внешняя БД (вне объёма MVP).
 
 ### 1.2. Структура репозитория
 
@@ -76,7 +76,6 @@ tests/                # node:test
 | Таблица | Ключевые поля | Ограничения / индексы |
 |---|---|---|
 | `users` | id, email, password_hash, role, full_name, phone, is_active, created_at | `email` UNIQUE; `role IN (admin,manager,teacher,student)` |
-| `sessions` | id (sha256 токена), user_id, expires_at, created_at | FK users ON DELETE CASCADE |
 | `api_tokens` | id, user_id, name, token_hash, last_used_at, revoked_at | `token_hash` UNIQUE (M8 MCP) |
 | `courses` | id, name, description, monthly_price, duration_months, is_active | `name` UNIQUE; price ≥ 0 |
 | `classrooms` | id, name, capacity | `name` UNIQUE |
@@ -119,7 +118,7 @@ tests/                # node:test
 ## 5. Authentication and Authorization
 
 - **Пароли:** `crypto.scrypt` (N=16384, соль 16 байт), сравнение `timingSafeEqual`.
-- **Сессии:** случайный токен 32 байта → cookie `sid` (`HttpOnly`, `SameSite=Lax`, `Secure` в production, срок 12 ч, скользящее продление). В БД хранится только SHA-256 токена.
+- **Сессии:** stateless-cookie `sid` = `v1.<userId>.<exp>.<nonce>.<HMAC-SHA256>` (`HttpOnly`, `SameSite=Lax`, `Secure` в production, срок 12 ч, скользящее продление). Ключ — `SESSION_SECRET`; HMAC покрывает и хэш пароля пользователя, поэтому смена пароля аннулирует все прежние сессии, а деактивированный пользователь отклоняется при каждом запросе. Выбрано вместо таблицы сессий, чтобы вход работал на нескольких бессерверных экземплярах (Vercel).
 - **CSRF:** все мутирующие запросы `/api/*` требуют заголовок `X-Requested-With: crm` (браузер не отправит его кросс-доменно без CORS preflight; CORS не включён).
 - **Rate limit:** вход — 10 неудачных попыток / 15 мин на IP+e-mail → `429`; публичный консультант — 20 запросов / 5 мин на IP; публичная заявка — 5 / час на IP.
 - **API-токены (M8):** `Authorization: Bearer pwc_<hex>`, хранится SHA-256, отзываемые; разрешены только на `GET /api/tools*`.
@@ -262,6 +261,7 @@ tests/                # node:test
 | `NODE_ENV` | prod: `production` | Secure cookie, статика |
 | `DATABASE_PATH` | нет (`./data/crm.db`) | файл SQLite |
 | `DEMO_PASSWORD` | рекомендуется | пароль демо-аккаунтов |
+| `SESSION_SECRET` | prod: да (≥ 32 символа) | ключ подписи cookie сессии |
 | `ANTHROPIC_API_KEY` | нет | без него M6/M7 работают в офлайн-режиме |
 | `AI_MODEL` | нет (`claude-opus-5-5`) | модель |
 | `TELEGRAM_BOT_TOKEN` | нет | включает M8 бота |
@@ -271,7 +271,9 @@ tests/                # node:test
 - **Миграции:** `schema.sql` применяется идемпотентно (`CREATE ... IF NOT EXISTS`) при старте; версия схемы в `PRAGMA user_version`.
 - **Демо-наполнение:** при старте, если таблица `users` пуста, выполняется сид (курсы, аудитории, группы, 4 роли, студенты, лиды, платежи за 3 месяца, посещаемость, документы из `knowledge/`).
 - **Демо-аккаунты:** `admin@proweb.demo`, `manager@proweb.demo`, `teacher@proweb.demo`, `student@proweb.demo` — пароль `DEMO_PASSWORD`.
-- **Docker / Render:** `Dockerfile` (node:24-slim), `render.yaml`. После деплоя — `node scripts/smoke.mjs https://<url>`.
+- **Vercel (основной):** `vercel.json` → `node scripts/build-vercel.mjs` собирает `.vercel/output` (статика + функция `api.func`, Node 24, esbuild-бандл). На Vercel `DATABASE_PATH` по умолчанию `/tmp/crm.db`.
+- **Docker / Render (альтернатива с постоянным диском):** `Dockerfile` (node:24-slim), `render.yaml`.
+- После деплоя — `node scripts/smoke.mjs https://<url>`.
 - **Обновление:** push в `main` → автодеплой Render; перед push — `npm test` и `npm run build`.
 
 ## 11. Integration Boundaries (M8)
