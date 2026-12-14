@@ -11,3 +11,6 @@ data/
 *.log
 .vercel/
 .demo-credentials.txt
+
+.vercel
+.env*

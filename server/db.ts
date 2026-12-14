@@ -19,6 +19,9 @@ export function openDb(path = defaultDbPath()): DB {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
   db.exec(readFileSync(schemaPath(), 'utf8'));
+  // migration for databases created before users.pw_version existed
+  if (!(db.prepare('PRAGMA table_info(users)').all() as any[]).some((c) => c.name === 'pw_version'))
+    db.exec('ALTER TABLE users ADD COLUMN pw_version INTEGER NOT NULL DEFAULT 1');
   db.exec('PRAGMA user_version = 1');
   return db;
 }

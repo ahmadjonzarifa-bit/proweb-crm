@@ -119,6 +119,19 @@ test('session cookie: tampering rejected; password change invalidates old sessio
   delete cookies['manager@t.uz'];
 });
 
+test('session cookie is valid on another instance with independently seeded DB (serverless)', async () => {
+  const { fixture: mk } = await import('./helpers.ts');
+  const other = mk(); // same deterministic users…
+  const { hashPassword } = await import('../server/auth.ts');
+  other.db.prepare('UPDATE users SET password_hash = ?').run(hashPassword(PASSWORD)); // …but different salts, like a second Vercel instance
+  const srv2 = createApp(other.db).listen(0);
+  try {
+    const c = await login('admin@t.uz');
+    const r = await fetch(`http://127.0.0.1:${(srv2.address() as AddressInfo).port}/api/auth/me`, { headers: { cookie: c } });
+    assert.equal(r.status, 200);
+  } finally { srv2.close(); }
+});
+
 test('TEST-AUTH-05 brute force → 429 after 10 failures', async () => {
   for (let i = 0; i < 10; i++) assert.equal((await req('POST', '/auth/login', { body: { email: 'admin@t.uz', password: 'wrong' } })).status, 401);
   assert.equal((await req('POST', '/auth/login', { body: { email: 'admin@t.uz', password: PASSWORD } })).status, 429);

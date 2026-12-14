@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS users (
   full_name     TEXT NOT NULL,
   phone         TEXT,
   is_active     INTEGER NOT NULL DEFAULT 1,
+  pw_version    INTEGER NOT NULL DEFAULT 1,
   created_at    TEXT NOT NULL
 );
 

@@ -23,8 +23,9 @@ export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex'
 
 /**
  * Stateless signed session cookie (works on serverless/multi-instance hosting such as Vercel).
- * Format: v1.<userId>.<expiresMs>.<nonce>.<hmac>. The HMAC also covers the user's password hash,
- * so changing the password invalidates every existing session; deactivated users are rejected on load.
+ * Format: v1.<userId>.<expiresMs>.<nonce>.<hmac>. The HMAC also covers users.pw_version (incremented on
+ * password change), so a new password invalidates every existing session; deactivated users are rejected on load.
+ * pw_version (not the salted hash) keeps tokens valid across serverless instances that seed the DB independently.
  */
 let devSecret: string | null = null;
 function secret() {
@@ -34,12 +35,12 @@ function secret() {
   if (!devSecret) { devSecret = randomBytes(32).toString('hex'); console.warn('[auth] SESSION_SECRET not set — using a random per-process secret (dev only)'); }
   return devSecret;
 }
-const sign = (payload: string, pwHash: string) => createHmac('sha256', secret()).update(`${payload}|${pwHash}`).digest('base64url');
+const sign = (payload: string, pwVersion: number) => createHmac('sha256', secret()).update(`${payload}|${pwVersion}`).digest('base64url');
 
 export function createSession(db: DB, userId: number): string {
-  const u = get<{ password_hash: string }>(db, 'SELECT password_hash FROM users WHERE id = ?', userId)!;
+  const u = get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ?', userId)!;
   const payload = `v1.${userId}.${now().getTime() + SESSION_HOURS * 3600_000}.${randomBytes(9).toString('base64url')}`;
-  return `${payload}.${sign(payload, u.password_hash)}`;
+  return `${payload}.${sign(payload, u.pw_version)}`;
 }
 
 /** Returns user id (and whether the cookie should be refreshed) or null. */
@@ -49,9 +50,9 @@ export function verifySession(db: DB, token: string): { userId: number; refresh:
   const [, uid, exp] = parts;
   const userId = Number(uid), expMs = Number(exp);
   if (!Number.isInteger(userId) || !Number.isFinite(expMs) || expMs < now().getTime()) return null;
-  const u = get<{ password_hash: string }>(db, 'SELECT password_hash FROM users WHERE id = ? AND is_active = 1', userId);
+  const u = get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ? AND is_active = 1', userId);
   if (!u) return null;
-  const expected = Buffer.from(sign(parts.slice(0, 4).join('.'), u.password_hash));
+  const expected = Buffer.from(sign(parts.slice(0, 4).join('.'), u.pw_version));
   const got = Buffer.from(parts[4]);
   if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
   return { userId, refresh: expMs - now().getTime() < (SESSION_HOURS - 1) * 3600_000 };

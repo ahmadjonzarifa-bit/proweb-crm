@@ -38,9 +38,9 @@ export function authRoutes(db: DB) {
     const next = str(req.body, 'next', { required: true, min: 8, max: 200 })!;
     const u = get(db, 'SELECT password_hash FROM users WHERE id = ?', req.user!.id)!;
     if (!verifyPassword(current, u.password_hash)) throw badRequest('Текущий пароль неверен', { field: 'current' });
-    run(db, 'UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(next), req.user!.id);
+    run(db, 'UPDATE users SET password_hash = ?, pw_version = pw_version + 1 WHERE id = ?', hashPassword(next), req.user!.id);
     audit(db, req.user!.id, 'user.password', 'users', req.user!.id);
-    res.cookie(COOKIE, createSession(db, req.user!.id), cookieOptions()); // other sessions are invalidated by the new hash
+    res.cookie(COOKIE, createSession(db, req.user!.id), cookieOptions()); // other sessions are invalidated by pw_version + 1
     return { ok: true };
   }));
 
