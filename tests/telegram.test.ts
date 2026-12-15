@@ -61,3 +61,39 @@ test('TEST-TG-02 webhook: rejects a wrong secret, replies via Bot API with the r
     delete process.env.TELEGRAM_BOT_TOKEN; delete process.env.TELEGRAM_WEBHOOK_SECRET;
   }
 });
+
+test('TEST-TG-03 admin connects the webhook with only the bot token configured; others cannot', async () => {
+  const { createApp } = await import('../server/app.ts');
+  const f = await fixture();
+  const env = { TELEGRAM_BOT_TOKEN: '123:test', SESSION_SECRET: 'x'.repeat(40), PUBLIC_URL: 'https://crm.example' };
+  const saved = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  const realFetch = globalThis.fetch;
+  const calls: { method: string; body: any }[] = [];
+  let webhook: any = { url: '' };
+  globalThis.fetch = (async (url: any, init?: any) => {
+    if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, init);
+    const method = String(url).split('/').pop()!, body = JSON.parse(init.body);
+    calls.push({ method, body });
+    if (method === 'setWebhook') webhook = { url: body.url };
+    return new Response(JSON.stringify({ ok: true, result: method === 'getMe' ? { username: 'proweb_test_bot' } : method === 'getWebhookInfo' ? webhook : true }));
+  }) as typeof fetch;
+  const srv = createApp(f.db).listen(0);
+  const base = `http://127.0.0.1:${(srv.address() as any).port}/api`;
+  const H = { 'content-type': 'application/json', 'x-requested-with': 'crm' };
+  const login = async (email: string) => (await realFetch(`${base}/auth/login`, { method: 'POST', headers: H, body: JSON.stringify({ email, password: 'test-password-1' }) })).headers.get('set-cookie')!.split(';')[0];
+  try {
+    assert.equal((await realFetch(`${base}/telegram/connect`, { method: 'POST', headers: { ...H, cookie: await login('manager@t.uz') } })).status, 403);
+    assert.equal(calls.length, 0);
+    const r: any = await (await realFetch(`${base}/telegram/connect`, { method: 'POST', headers: { ...H, cookie: await login('admin@t.uz') } })).json();
+    assert.equal(r.connected, true);
+    assert.equal(r.username, 'proweb_test_bot');
+    const hook = calls.find((c) => c.method === 'setWebhook')!.body;
+    assert.equal(hook.url, 'https://crm.example/api/telegram/webhook');
+    const update = { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': hook.secret_token }, body: JSON.stringify({ message: { text: '/help', chat: { id: 1, type: 'private' } } }) };
+    assert.equal((await realFetch(`${base}/telegram/webhook`, update)).status, 200, 'the derived secret is accepted');
+  } finally {
+    srv.close(); globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
+  }
+});

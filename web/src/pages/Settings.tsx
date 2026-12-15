@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { KeyRound, Plus, Trash2 } from 'lucide-react';
+import { KeyRound, Plus, Trash2, Send } from 'lucide-react';
 import { useApi } from '../hooks.ts';
 import { post, del } from '../api.ts';
 import { useAuth } from '../auth.tsx';
@@ -18,6 +18,7 @@ export function SettingsPage() {
         </div>
         {can('tokens.manage') && <TokensCard />}
       </div>
+      {can('users.manage') && <div style={{ marginTop: 16 }}><TelegramCard /></div>}
       {can('audit.read') && <div style={{ marginTop: 16 }}><AuditCard /></div>}
     </>
   );
@@ -66,7 +67,30 @@ function TokensCard() {
   );
 }
 
+function TelegramCard() {
+  const toast = useToast();
+  const { data: s, error, loading, reload, setData } = useApi<any>('/telegram/status');
+  const [busy, setBusy] = useState(false);
+  async function connect() {
+    setBusy(true);
+    try { setData(await post('/telegram/connect')); toast('Бот подключён'); } catch (x: any) { toast(x.message, 'error'); } finally { setBusy(false); }
+  }
+  return (
+    <Card title="Telegram-бот для родителей" actions={s?.configured && <Badge tone={s.connected ? 'success' : 'warning'}>{s.connected ? 'Подключён' : 'Не подключён'}</Badge>}>
+      {loading && !s ? <Skeleton rows={2} /> : error ? <div className="stack-sm"><Alert tone="danger">{error.message}</Alert><div><Button onClick={reload}>Повторить</Button></div></div>
+        : !s?.configured ? <Alert tone="warning">Токен бота не задан. Добавьте переменную TELEGRAM_BOT_TOKEN в настройках хостинга и выложите сайт заново.</Alert> : (
+          <div className="stack-sm">
+            <p>Бот <a href={`https://t.me/${s.username}`} target="_blank" rel="noreferrer">@{s.username}</a> присылает родителям расписание, баланс и сообщения о пропусках. Код привязки выдаётся в профиле студента, вкладка «Родители и Telegram».</p>
+            {s.last_error && <Alert tone="warning">Последняя ошибка доставки: {s.last_error}</Alert>}
+            <div><Button variant={s.connected ? 'secondary' : 'primary'} icon={<Send />} loading={busy} onClick={connect}>{s.connected ? 'Подключить заново' : 'Подключить бота'}</Button></div>
+          </div>
+        )}
+    </Card>
+  );
+}
+
 const ACTION: Record<string, string> = {
+  'telegram.connect': 'Подключение Telegram-бота',
   'lead.convert': 'Конвертация лида', 'payment.create': 'Платёж', 'payment.void': 'Аннулирование платежа', 'charge.void': 'Аннулирование начисления', 'charge.create': 'Начисление',
   'charges.monthly': 'Начисления за месяц', 'attendance.save': 'Посещаемость', 'enrollment.create': 'Зачисление', 'enrollment.leave': 'Исключение из группы',
   'user.create': 'Новый пользователь', 'user.update': 'Изменение пользователя', 'user.password': 'Смена пароля', 'kb.create': 'Документ БЗ загружен', 'kb.update': 'Документ БЗ обновлён',

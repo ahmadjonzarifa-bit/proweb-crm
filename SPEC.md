@@ -179,6 +179,7 @@ tests/                # node:test
 | `POST /api/public/leads` | public, rate limit | публичная заявка (M2-FR-06) |
 | `GET /api/public/courses` | public | активные курсы (для формы) |
 | `GET/POST /api/students/:id/parents`, `POST /api/parents/:id/link-code` | students.contacts | M8 |
+| `GET /api/telegram/status`, `POST /api/telegram/connect` | users.manage | состояние бота и регистрация webhook (кнопка в Настройках) |
 | `GET /api/audit` | audit.read | журнал |
 | `GET /api/health` | public | `{ok:true}` |
 
@@ -254,6 +255,7 @@ tests/                # node:test
 | TEST-RAG-04 | `claude-loop.test.ts` | режим Claude: фрагменты в `<source>`, возвращаются только процитированные источники, «нет информации» → без источников |
 | TEST-TG-01 | `telegram.test.ts` | привязка родителя одноразовым кодом, доступ только к своему ребёнку |
 | TEST-TG-02 | `telegram.test.ts` | webhook: неверный секрет → 401; верный → ответ через Bot API; отметка «не был» → уведомление родителю сразу |
+| TEST-TG-03 | `telegram.test.ts` | подключение webhook только админом, достаточно одного токена бота |
 | Smoke | `scripts/smoke.mjs <url>` | после деплоя: `/api/health`, вход каждой демо-ролью, `/api/auth/me`, публичный консультант |
 
 Тест считается пройденным только по фактическому выводу `npm test`.
@@ -272,14 +274,14 @@ tests/                # node:test
 | `ANTHROPIC_API_KEY` | нет | альтернативный провайдер; без обоих ключей M6/M7 работают в офлайн-режиме |
 | `AI_MODEL` | нет (`claude-opus-5-5`) | модель |
 | `TELEGRAM_BOT_TOKEN` | нет | включает M8 бота |
-| `TELEGRAM_WEBHOOK_SECRET` | для webhook | ≥ 16 символов, проверяется в `/api/telegram/webhook` |
-| `PUBLIC_URL` | нет | ссылки в Telegram |
+| `TELEGRAM_WEBHOOK_SECRET` | нет | секрет webhook; если не задан, выводится из `SESSION_SECRET` (HMAC) |
+| `PUBLIC_URL` | вне Vercel — для webhook | https-адрес сайта; на Vercel берётся из `VERCEL_PROJECT_PRODUCTION_URL` |
 
 - **Сборка:** `npm ci && npm run build` (SPA → `web/dist`). **Запуск:** `npm start`.
 - **Миграции:** `schema.sql` применяется идемпотентно (`CREATE ... IF NOT EXISTS`) при старте; версия схемы в `PRAGMA user_version`.
 - **Демо-наполнение:** `npm run seed` (Turso — если задан `TURSO_DATABASE_URL`, `--reset` очищает). Набор строится в памяти синхронно и копируется в целевую БД батчами (`DB.batch`). Если при старте таблица `users` пуста, сид выполняется автоматически.
 - **Демо-аккаунты:** `admin@proweb.demo`, `manager@proweb.demo`, `teacher@proweb.demo`, `student@proweb.demo` — пароль `DEMO_PASSWORD`.
-- **Vercel (основной):** `vercel.json` → `node scripts/build-vercel.mjs` собирает `.vercel/output` (статика + функция `api.func`, Node 24, esbuild-бандл с fetch-клиентом libSQL). БД — Turso. Telegram: `node scripts/telegram-webhook.mjs <url>` регистрирует webhook.
+- **Vercel (основной):** `vercel.json` → `node scripts/build-vercel.mjs` собирает `.vercel/output` (статика + функция `api.func`, Node 24, esbuild-бандл с fetch-клиентом libSQL). БД — Turso. Telegram: webhook регистрируется кнопкой в Настройках.
 - **Docker / Render (альтернатива с постоянным диском):** `Dockerfile` (node:24-slim), `render.yaml`.
 - После деплоя — `node scripts/smoke.mjs https://<url>`.
 - **Обновление:** push в `main` → автодеплой Render; перед push — `npm test` и `npm run build`.

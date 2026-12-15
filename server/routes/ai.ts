@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get, run, nowIso, audit, type DB } from '../db.ts';
-import { h, str, int, idParam, badRequest, notFound } from '../http.ts';
+import { h, str, int, idParam, badRequest, notFound, HttpError } from '../http.ts';
 import { requirePerm, rateLimiter } from '../auth.ts';
 import { ask } from '../ai/assistant.ts';
 import { toolsFor, executeTool } from '../ai/tools.ts';
@@ -8,7 +8,7 @@ import { consult, reindexDocument, invalidateKb, search } from '../ai/rag.ts';
 import { aiEnabled } from '../ai/claude.ts';
 import { geminiEnabled } from '../ai/gemini.ts';
 import { createLead } from '../services/leads.ts';
-import { processUpdate, telegramEnabled } from '../telegram/bot.ts';
+import { processUpdate, telegramEnabled, webhookSecret, botStatus, connectWebhook } from '../telegram/bot.ts';
 import { timingSafeEqual } from 'node:crypto';
 
 const MAX_DOC = 1024 * 1024;
@@ -93,12 +93,23 @@ export function aiRoutes(db: DB) {
 
   // ---- M8 Telegram webhook (Vercel / serverless). Authenticated by Telegram's secret_token header. ----
   r.post('/telegram/webhook', h(async (req, res) => {
-    const secret = process.env.TELEGRAM_WEBHOOK_SECRET || '';
+    const secret = webhookSecret();
     const got = String(req.headers['x-telegram-bot-api-secret-token'] || '');
     const ok = telegramEnabled() && secret.length >= 16 && got.length === secret.length && timingSafeEqual(Buffer.from(got), Buffer.from(secret));
     if (!ok) { res.status(401); return { error: { code: 'unauthorized', message: 'Invalid webhook secret' } }; }
     await processUpdate(db, req.body);
     return { ok: true };
+  }));
+
+  r.get('/telegram/status', requirePerm('users.manage'), h(async () => {
+    try { return await botStatus(); }
+    catch (e: any) { throw new HttpError(502, 'telegram', `Telegram не принял запрос: ${e.message}`); }
+  }));
+  r.post('/telegram/connect', requirePerm('users.manage'), h(async (req) => {
+    if (!telegramEnabled()) throw badRequest('Не задан TELEGRAM_BOT_TOKEN');
+    try { await connectWebhook(); } catch (e: any) { throw new HttpError(502, 'telegram', `Не удалось подключить бота: ${e.message}`); }
+    await audit(db, req.user!.id, 'telegram.connect', 'telegram', null);
+    return await botStatus();
   }));
 
   // ---- Public (no auth) ----

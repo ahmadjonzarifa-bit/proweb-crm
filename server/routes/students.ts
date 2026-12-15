@@ -4,6 +4,7 @@ import { all, get, run, nowIso, audit, normPhone, now, type DB } from '../db.ts'
 import { h, str, int, dateStr, idParam, notFound, badRequest } from '../http.ts';
 import { requireAuth, requirePerm } from '../auth.ts';
 import { can, studentScope, assertStudentVisible, assertFinanceVisible } from '../rbac.ts';
+import { botUsername } from '../telegram/bot.ts';
 import { allBalances, balanceOf, ledger } from '../services/billing.ts';
 
 export function studentRoutes(db: DB) {
@@ -110,7 +111,7 @@ export function studentRoutes(db: DB) {
     const exp = new Date(now().getTime() + 72 * 3600_000).toISOString();
     await run(db, 'UPDATE parents SET link_code = ?, link_code_expires_at = ? WHERE id = ?', code, exp, id);
     await audit(db, req.user!.id, 'parent.link_code', 'parents', id);
-    return { code, expires_at: exp, bot: process.env.TELEGRAM_BOT_USERNAME || null };
+    return { code, expires_at: exp, bot: process.env.TELEGRAM_BOT_USERNAME || await botUsername() };
   }));
 
   return r;

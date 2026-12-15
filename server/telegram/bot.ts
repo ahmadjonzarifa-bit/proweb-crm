@@ -3,6 +3,7 @@
  * Parent links with a one-time code from the student profile: /start CODE.
  * Data scope: only students linked to this chat.
  */
+import { createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { all, get, run, nowIso, today, addDays, openDb, type DB } from '../db.ts';
 import { balanceOf } from '../services/billing.ts';
@@ -59,6 +60,47 @@ export async function tgApi(method: string, body: object) {
   const j: any = await r.json();
   if (!j.ok) throw new Error(`Telegram ${method}: ${j.description}`);
   return j.result;
+}
+
+/** Secret that Telegram echoes in a header. Derived from SESSION_SECRET unless set explicitly, so the bot token is the only variable to add. */
+export function webhookSecret(): string {
+  const explicit = process.env.TELEGRAM_WEBHOOK_SECRET || '';
+  if (explicit.length >= 16) return explicit;
+  const base = process.env.SESSION_SECRET || '';
+  return base.length >= 32 ? createHmac('sha256', base).update('telegram-webhook').digest('hex') : '';
+}
+
+/** Public address for the webhook — from configuration only, never from request headers. */
+export function publicUrl(): string | null {
+  const u = process.env.PUBLIC_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '');
+  return u.startsWith('https://') ? u.replace(/\/$/, '') : null;
+}
+
+let cachedName: string | null = null;
+export async function botUsername(): Promise<string | null> {
+  if (!telegramEnabled()) return null;
+  cachedName ??= await tgApi('getMe', {}).then((m) => m.username as string).catch(() => null);
+  return cachedName;
+}
+
+export async function botStatus() {
+  if (!telegramEnabled()) return { configured: false as const };
+  const url = publicUrl();
+  const info = await tgApi('getWebhookInfo', {});
+  return {
+    configured: true as const, username: await botUsername(),
+    connected: !!url && info.url === `${url}/api/telegram/webhook`,
+    pending: info.pending_update_count ?? 0, last_error: info.last_error_message ?? null,
+  };
+}
+
+export async function connectWebhook() {
+  const url = publicUrl(), secret = webhookSecret();
+  if (!url || !secret) throw new Error('PUBLIC_URL / SESSION_SECRET is not configured');
+  await tgApi('setWebhook', { url: `${url}/api/telegram/webhook`, secret_token: secret, allowed_updates: ['message'] });
+  await tgApi('setMyCommands', { commands: [
+    { command: 'schedule', description: 'Расписание на неделю' }, { command: 'balance', description: 'Баланс и долг' }, { command: 'help', description: 'Помощь' },
+  ] }).catch(() => {});
 }
 
 /** Handles one Telegram update (webhook or polling): replies only in private chats. */

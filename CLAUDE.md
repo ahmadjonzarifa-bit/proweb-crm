@@ -19,7 +19,6 @@ CRM учебного центра PROWEB (аттестационный прое�
 | MCP-сервер | `CRM_URL=… CRM_TOKEN=… npm run mcp` |
 | Сборка для Vercel | `npm run build:vercel` (→ `.vercel/output`) |
 | Сид продакшен-БД | `vercel env pull .env.production.local` → `node --env-file=.env.production.local server/seed.ts --reset` |
-| Webhook Telegram | `TELEGRAM_BOT_TOKEN=… TELEGRAM_WEBHOOK_SECRET=… node scripts/telegram-webhook.mjs <url>` |
 
 Node ≥ 24: TypeScript сервера запускается напрямую (type stripping). Поэтому в `server/`, `mcp/`, `tests/`: **без enum, namespace, parameter properties**; импорты с расширением `.ts`; типы — через `import type`.
 
