@@ -15,7 +15,7 @@
 | БД | **SQLite-диалект**, один асинхронный интерфейс `DB` (`server/db.ts`) и два бэкенда: **Turso / libSQL** в продакшене (Vercel), встроенный `node:sqlite` локально, в тестах и Docker | Бессерверные экземпляры делят одну постоянную базу; тот же SQL и схема везде; тесты без сети |
 | Frontend | **React 19 + Vite + React Router**, TypeScript | SPA, быстрый dev-сервер, сборка в статику, которую раздаёт тот же Express |
 | Иконки / шрифт | `lucide-react`, Inter (`@fontsource-variable/inter`, локально) | Единая иконография; Inter — шрифт сайта PROWEB, кириллица |
-| AI | **Google Gemini API** (REST `generateContent`, function calling), модель `GEMINI_MODEL` (по умолчанию `gemini-flash-latest`); альтернатива — **Anthropic Claude API** (`@anthropic-ai/sdk`, `claude-opus-5-5`). Выбор: `GEMINI_API_KEY` → Gemini, иначе `ANTHROPIC_API_KEY` → Claude, иначе офлайн-режим | Function calling для M6, генерация ответа по найденным фрагментам для M7; провайдер меняется переменной окружения, инструменты и проверки прав общие |
+| AI | **Google Gemini API** (REST `generateContent`, function calling), модель `GEMINI_MODEL` (по умолчанию `gemini-flash-lite-latest`, при перегрузке — `gemini-flash-latest`); альтернатива — **Anthropic Claude API** (`@anthropic-ai/sdk`, `claude-opus-5-5`). Выбор: `GEMINI_API_KEY` → Gemini, иначе `ANTHROPIC_API_KEY` → Claude, иначе офлайн-режим | Function calling для M6, генерация ответа по найденным фрагментам для M7; провайдер меняется переменной окружения, инструменты и проверки прав общие |
 | Поиск RAG | **BM25 + русский стемминг** (собственная реализация, ~150 строк) | Anthropic не предоставляет embeddings; второй провайдер = второй ключ и точка отказа. Интерфейс `Retriever` позволяет заменить на векторный поиск |
 | Тесты | `node:test` + `node:assert` | Встроено, без зависимостей |
 | MCP (M8) | `@modelcontextprotocol/sdk`, stdio-транспорт | Официальный SDK |
@@ -250,7 +250,7 @@ tests/                # node:test
 | TEST-AI-01..03 | `assistant.test.ts` (офлайн-режим) | M6-AC-01..03, инструмент финансов отсутствует у teacher |
 | TEST-AI-04..06 | `claude-loop.test.ts` (поддельный Messages API) | цикл tool use: менеджер получает реальные данные; учителю финансовые инструменты не передаются, принудительный вызов отклоняется сервером; сбой API → офлайн-режим |
 | TEST-RAG-01..03 | `rag.test.ts` | M7-AC-01..03 |
-| TEST-AI-07..09, TEST-RAG-05 | `gemini.test.ts` (поддельный generateContent) | function calling: реальные данные менеджеру; учителю финансовые функции не передаются, принудительный вызов отклоняется; ответ модели (с thoughtSignature) возвращается без изменений; ключ только в заголовке; 429 → офлайн; консультант возвращает только процитированные источники |
+| TEST-AI-07..09, TEST-RAG-05 | `gemini.test.ts` (поддельный generateContent) | function calling: реальные данные менеджеру; учителю финансовые функции не передаются, принудительный вызов отклоняется; ответ модели (с thoughtSignature) возвращается без изменений; ключ только в заголовке; перегрузка модели → следующая модель Gemini (TEST-AI-10), отказ всех → офлайн; консультант возвращает только процитированные источники |
 | TEST-RAG-04 | `claude-loop.test.ts` | режим Claude: фрагменты в `<source>`, возвращаются только процитированные источники, «нет информации» → без источников |
 | TEST-TG-01 | `telegram.test.ts` | привязка родителя одноразовым кодом, доступ только к своему ребёнку |
 | TEST-TG-02 | `telegram.test.ts` | webhook: неверный секрет → 401; верный → ответ через Bot API; отметка «не был» → уведомление родителю сразу |

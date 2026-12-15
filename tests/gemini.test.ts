@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { fixture } from './helpers.ts';
 import { ask } from '../server/ai/assistant.ts';
 import { consult, reindexDocument } from '../server/ai/rag.ts';
-import { toGeminiSchema } from '../server/ai/gemini.ts';
+import { toGeminiSchema, plainText } from '../server/ai/gemini.ts';
 import { runMonthlyCharges } from '../server/services/billing.ts';
 import { run } from '../server/db.ts';
 
@@ -37,7 +37,7 @@ test('TEST-AI-07 Gemini: manager → functionCall debtors → real data → answ
   assert.deepEqual(r.tools_used.map((t) => t.name), ['debtors']);
   assert.ok(!reqs[0].url.includes('test-gemini-key'));
   assert.equal(reqs[0].headers['x-goog-api-key'], 'test-gemini-key');
-  assert.match(reqs[0].url, /models\/gemini-flash-latest:generateContent$/);
+  assert.match(reqs[0].url, /models\/gemini-flash-lite-latest:generateContent$/);
   const second = reqs[1].body.contents;
   assert.equal(second.at(-2).parts[0].thoughtSignature, 'sig-1', 'model turn is sent back unchanged');
   const fr = second.at(-1).parts[0].functionResponse;
@@ -69,6 +69,21 @@ test('TEST-AI-09 Gemini error (e.g. 429) falls back to offline mode with the sam
   assert.equal(r.denied, true);
 });
 
+test('TEST-AI-10 overloaded model (503) → the exchange restarts on the next Gemini model', async () => {
+  const f = await fixture();
+  await runMonthlyCharges(f.db, '2026-12', f.admin.id);
+  process.env.GEMINI_API_KEY = 'k';
+  const reqs = fakeGemini([
+    call('debtors', {}), () => ({ status: 503, error: 'high demand' }),
+    call('debtors', { group: 'AI-1' }), say('Не заплатил: Алиев Азиз.'),
+  ]);
+  const r = await ask(f.db, f.manager, [{ role: 'user', content: 'Кто не заплатил?' }]);
+  assert.equal(r.mode, 'gemini');
+  assert.deepEqual(reqs.map((x) => x.url.match(/models\/(.+):/)![1]), ['gemini-flash-lite-latest', 'gemini-flash-lite-latest', 'gemini-flash-latest', 'gemini-flash-latest']);
+  assert.equal(reqs[2].body.contents.length, 1, 'the second model starts from a clean history');
+  assert.equal(r.tools_used.length, 1, 'tools of the failed attempt are not shown');
+});
+
 test('TEST-RAG-05 Gemini consultant: grounded prompt, only cited sources, "нет информации" → none', async () => {
   const f = await fixture();
   const content = '# Курсы\n\n## AI-разработка\n\nДлительность курса — 6 месяцев. Стоимость обучения — 1 200 000 сум в месяц.';
@@ -84,6 +99,10 @@ test('TEST-RAG-05 Gemini consultant: grounded prompt, only cited sources, "не�
   const r2 = await consult(f.db, 'Сколько стоит курс AI-разработка?');
   assert.equal(r2.found, false);
   assert.equal(r2.sources.length, 0);
+});
+
+test('markdown is flattened for the plain-text chat', () => {
+  assert.equal(plainText('## Итог\n* **FE-13** — 9 мест\n- Анна Ким'), 'Итог\n• FE-13 — 9 мест\n• Анна Ким');
 });
 
 test('tool schemas are converted for Gemini (no additionalProperties)', () => {

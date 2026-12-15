@@ -3,7 +3,7 @@
  */
 import { all, run, nowIso, type DB } from '../db.ts';
 import { aiEnabled, createMessage, textOf } from './claude.ts';
-import { geminiEnabled, geminiGenerate, candidateContent, textOfParts, isBlocked } from './gemini.ts';
+import { geminiEnabled, geminiGenerate, withGeminiFallback, requireText, isBlocked } from './gemini.ts';
 
 // ---------- text processing ----------
 const STOP = new Set(('и в во на с со по к о об обо из за для а но или ли что чтобы как это у же не ни бы то от до при про над под без ' +
@@ -29,6 +29,7 @@ const SYN: Record<string, string[]> = {
   дли: ['длительн'], длительн: ['дли'], продолжительн: ['длительн', 'дли'], срок: ['длительн', 'дли'],
   адрес: ['наход', 'проход'], наход: ['адрес', 'проход'], плати: ['оплат'], заплати: ['оплат'], частям: ['частичн'], скидк: ['льгот'], рассрочк: ['оплат', 'частичн'],
   ноутбук: ['компьютер'], возраст: ['лет'],
+  новичок: ['начинающ'], новичк: ['начинающ'], нул: ['начинающ'], подойдет: ['подход'],
 };
 
 // ---------- chunking ----------
@@ -194,8 +195,11 @@ export async function consult(db: DB, question: string, ip = ''): Promise<Consul
   };
   if (geminiEnabled()) {
     try {
-      const data = await geminiGenerate({ system: CONSULT_SYSTEM, maxOutputTokens: 1500, contents: [{ role: 'user', parts: [{ text: `${ctx}\n\nВопрос посетителя: ${q}` }] }] });
-      return await grounded(isBlocked(data) ? NOT_FOUND : textOfParts(candidateContent(data)?.parts), 'gemini');
+      const text = await withGeminiFallback(async (a) => {
+        const data = await geminiGenerate(a, { system: CONSULT_SYSTEM, maxOutputTokens: 4096, contents: [{ role: 'user', parts: [{ text: `${ctx}\n\nВопрос посетителя: ${q}` }] }] });
+        return isBlocked(data) ? NOT_FOUND : requireText(data);
+      });
+      return await grounded(text, 'gemini');
     } catch (e: any) {
       console.error('[consultant] Gemini API error, extractive fallback:', e?.status || '', e?.message || e);
     }

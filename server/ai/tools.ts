@@ -67,7 +67,7 @@ export const TOOLS: ToolDef[] = [
       if (scope) rows = rows.filter((g) => scope.includes(g.id));
       const q = norm(input?.query || '');
       if (q) rows = rows.filter((g) => norm(g.name).includes(q) || norm(g.course).includes(q));
-      return { groups: rows.map(({ id, days, ...g }) => ({ ...g, days: formatDays(days) })) };
+      return { groups: rows.map(({ id, days, ...g }) => ({ ...g, free_seats: g.capacity - g.students, days: formatDays(days) })) };
     },
   },
   {
@@ -104,7 +104,11 @@ export const TOOLS: ToolDef[] = [
       const r = await resolveGroup(db, user, input?.group);
       if (!('group' in r) || !r.group) return r;
       const { from, to } = range(input, 30);
-      return { group: r.group.name, from, to, students: await attendanceReport(db, r.group.id, from, to) };
+      return {
+        group: r.group.name, from, to,
+        note: 'absent — пропуски без уважительной причины (именно они считаются пропусками), excused — по уважительной, rate — посещаемость в %. Список уже отсортирован по absent. Не складывай absent и excused.',
+        students: await attendanceReport(db, r.group.id, from, to),
+      };
     },
   },
   {

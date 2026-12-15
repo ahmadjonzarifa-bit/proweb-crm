@@ -41,6 +41,14 @@ test('TEST-AI-03 teacher asking about a foreign group gets "not among yours"', a
   assert.doesNotMatch(roster.reply, /\+998/, 'no phones for teacher');
 });
 
+test('tools return ready-made numbers so the model never has to calculate', async () => {
+  const f = await fixture();
+  const groups: any = (await executeTool(f.db, f.manager, 'find_groups', { query: 'AI-1' })).result;
+  assert.equal(groups.groups[0].free_seats, groups.groups[0].capacity - groups.groups[0].students);
+  const att: any = (await executeTool(f.db, f.teacher, 'attendance_report', { group: 'AI-1' })).result;
+  assert.match(att.note, /Не складывай/);
+});
+
 test('ambiguous group name asks for clarification', async () => {
   const f = await fixture();
   await f.db.exec("INSERT INTO groups (name, course_id, teacher_id, classroom_id, days, start_time, end_time, start_date, created_at) SELECT 'AI-10', course_id, teacher_id, classroom_id, '2', '08:00', '09:00', start_date, created_at FROM groups WHERE name = 'AI-1'");
