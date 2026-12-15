@@ -6,6 +6,7 @@ import { ask } from '../ai/assistant.ts';
 import { toolsFor, executeTool } from '../ai/tools.ts';
 import { consult, reindexDocument, invalidateKb, search } from '../ai/rag.ts';
 import { aiEnabled } from '../ai/claude.ts';
+import { geminiEnabled } from '../ai/gemini.ts';
 import { createLead } from '../services/leads.ts';
 import { processUpdate, telegramEnabled } from '../telegram/bot.ts';
 import { timingSafeEqual } from 'node:crypto';
@@ -28,7 +29,7 @@ export function aiRoutes(db: DB) {
   const r = Router();
 
   // ---- M6 assistant ----
-  r.get('/assistant/info', requirePerm('assistant.use'), h(async (req) => ({ mode: aiEnabled() ? 'claude' : 'offline', tools: toolsFor(req.user!).map((t) => ({ name: t.name, label: t.label })) })));
+  r.get('/assistant/info', requirePerm('assistant.use'), h(async (req) => ({ mode: geminiEnabled() ? 'gemini' : aiEnabled() ? 'claude' : 'offline', tools: toolsFor(req.user!).map((t) => ({ name: t.name, label: t.label })) })));
   r.post('/assistant', requirePerm('assistant.use'), h(async (req) => {
     const messages = Array.isArray(req.body?.messages) ? req.body.messages : null;
     if (!messages?.length) throw badRequest('Передайте messages');

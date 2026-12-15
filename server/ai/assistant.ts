@@ -3,9 +3,10 @@ import type { AuthUser } from '../rbac.ts';
 import { can } from '../rbac.ts';
 import { TOOLS, toolsFor, executeTool } from './tools.ts';
 import { aiEnabled, createMessage, textOf } from './claude.ts';
+import { geminiEnabled, geminiGenerate, candidateContent, textOfParts, isBlocked, type GeminiContent } from './gemini.ts';
 
 export interface ChatMsg { role: 'user' | 'assistant'; content: string }
-export interface AssistantReply { reply: string; tools_used: { name: string; label: string; denied: boolean }[]; mode: 'claude' | 'offline'; denied: boolean }
+export interface AssistantReply { reply: string; tools_used: { name: string; label: string; denied: boolean }[]; mode: 'gemini' | 'claude' | 'offline'; denied: boolean }
 
 const ROLE_RU: Record<string, string> = { admin: 'администратор', manager: 'менеджер', teacher: 'преподаватель', student: 'студент' };
 const MAX_ITER = 6;
@@ -43,7 +44,15 @@ export async function ask(db: DB, user: AuthUser, history: ChatMsg[]): Promise<A
   const question = [...clean].reverse().find((m) => m.role === 'user')?.content || '';
   if (!question) return { reply: 'Задайте вопрос.', tools_used: [], mode: 'offline', denied: false };
 
-  if (aiEnabled()) {
+  if (geminiEnabled()) {
+    try {
+      const out = await askGemini(db, user, clean);
+      await log(db, user, question, out.tools_used.map((t) => t.name), out.denied, 'gemini');
+      return out;
+    } catch (e: any) {
+      console.error('[assistant] Gemini API error, falling back:', e?.status || '', e?.message || e);
+    }
+  } else if (aiEnabled()) {
     try {
       const out = await askClaude(db, user, clean);
       log(db, user, question, out.tools_used.map((t) => t.name), out.denied, 'claude');
@@ -55,6 +64,33 @@ export async function ask(db: DB, user: AuthUser, history: ChatMsg[]): Promise<A
   const out = await askOffline(db, user, question);
   log(db, user, question, out.tools_used.map((t) => t.name), out.denied, 'offline');
   return out;
+}
+
+/** Gemini function-calling loop: same role-filtered tools and server-side checks as the Claude loop. */
+async function askGemini(db: DB, user: AuthUser, history: ChatMsg[]): Promise<AssistantReply> {
+  const tools = toolsFor(user).map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
+  const contents: GeminiContent[] = history.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+  const used: AssistantReply['tools_used'] = [];
+  let denied = false;
+  for (let i = 0; i < MAX_ITER; i++) {
+    const data = await geminiGenerate({ system: systemPrompt(user), contents, tools });
+    if (isBlocked(data)) return { reply: 'Не могу ответить на этот запрос.', tools_used: used, mode: 'gemini', denied };
+    const content = candidateContent(data);
+    const calls = (content?.parts || []).filter((p: any) => p.functionCall);
+    if (!content || !calls.length) return { reply: textOfParts(content?.parts) || 'Не удалось сформировать ответ.', tools_used: used, mode: 'gemini', denied };
+    contents.push({ role: 'model', parts: content.parts });
+    const responses = [];
+    for (const { functionCall: c } of calls) {
+      const r = await executeTool(db, user, c.name, c.args ?? {});
+      const def = TOOLS.find((t) => t.name === c.name);
+      used.push({ name: c.name, label: def?.label || c.name, denied: !!r.denied });
+      if (r.denied) denied = true;
+      const response = r.ok ? { result: r.result } : { error: r.result, ...(r.denied ? { denied: true } : {}) };
+      responses.push({ functionResponse: { name: c.name, ...(c.id ? { id: c.id } : {}), response } });
+    }
+    contents.push({ role: 'user', parts: responses });
+  }
+  return { reply: 'Запрос оказался слишком сложным. Попробуйте сформулировать его проще.', tools_used: used, mode: 'gemini', denied };
 }
 
 async function askClaude(db: DB, user: AuthUser, history: ChatMsg[]): Promise<AssistantReply> {

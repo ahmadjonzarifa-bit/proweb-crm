@@ -23,7 +23,7 @@ CRM учебного центра: заявки → студенты, групп
 
 ```powershell
 npm install
-copy .env.example .env   # задайте DEMO_PASSWORD (и при желании ANTHROPIC_API_KEY)
+copy .env.example .env   # задайте DEMO_PASSWORD и GEMINI_API_KEY
 npm run build
 npm run start:local      # http://localhost:3000
 ```
@@ -32,13 +32,13 @@ npm run start:local      # http://localhost:3000
 При первом запуске пустая БД заполняется демо-данными. Пересоздать: `npm run seed`.
 
 ### AI
-- С `ANTHROPIC_API_KEY` ассистент работает через Claude (`claude-opus-5-5`, tool use с серверной проверкой прав), консультант генерирует ответ по найденным фрагментам со ссылками `[n]`.
+- С `GEMINI_API_KEY` ассистент работает через Google Gemini (function calling с серверной проверкой прав), консультант генерирует ответ по найденным фрагментам со ссылками `[n]`. Модель — `GEMINI_MODEL` (по умолчанию `gemini-flash-latest`). Альтернатива — `ANTHROPIC_API_KEY` (Claude).
 - Без ключа оба работают в **базовом режиме**: ассистент распознаёт типовые вопросы и вызывает те же инструменты с теми же проверками; консультант отвечает выдержками из найденного фрагмента. Это позволяет демонстрировать и тестировать систему без внешних зависимостей.
 
 ## Тесты
 
 ```powershell
-npm test          # 51 тест: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
+npm test          # 56 тестов: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
 npm run typecheck
 ```
 
@@ -49,7 +49,7 @@ npm run typecheck
 ### Vercel (основной)
 Сборка — `scripts/build-vercel.mjs` (Build Output API: статика SPA + одна Node-функция для `/api/*`). Данные хранятся в **Turso** (облачный SQLite), подключённом через Vercel Marketplace: все экземпляры функции работают с одной постоянной базой.
 
-Переменные окружения в Vercel → Settings → Environment Variables: `TURSO_DATABASE_URL` и `TURSO_AUTH_TOKEN` (создаёт интеграция Turso), `SESSION_SECRET` (≥ 32 символа), `DEMO_PASSWORD`, `ANTHROPIC_API_KEY`, для бота — `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`.
+Переменные окружения в Vercel → Settings → Environment Variables: `TURSO_DATABASE_URL` и `TURSO_AUTH_TOKEN` (создаёт интеграция Turso), `SESSION_SECRET` (≥ 32 символа), `DEMO_PASSWORD`, `GEMINI_API_KEY`, для бота — `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET`.
 
 Первичное наполнение / сброс демо-данных в продакшене:
 
@@ -59,7 +59,7 @@ node --env-file=.env.production.local server/seed.ts --reset
 ```
 
 ### Docker / Render (постоянный процесс и диск)
-Render → **New → Blueprint** → репозиторий (`render.yaml`). Секреты: `SESSION_SECRET`, `DEMO_PASSWORD`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`. Для постоянного хранения — Persistent Disk и `DATABASE_PATH`.
+Render → **New → Blueprint** → репозиторий (`render.yaml`). Секреты: `SESSION_SECRET`, `DEMO_PASSWORD`, `GEMINI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`. Для постоянного хранения — Persistent Disk и `DATABASE_PATH`.
 
 После любого деплоя: `$env:DEMO_PASSWORD="…"; npm run smoke -- https://<адрес>`.
 

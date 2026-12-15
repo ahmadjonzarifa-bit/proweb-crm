@@ -15,7 +15,7 @@
 | БД | **SQLite-диалект**, один асинхронный интерфейс `DB` (`server/db.ts`) и два бэкенда: **Turso / libSQL** в продакшене (Vercel), встроенный `node:sqlite` локально, в тестах и Docker | Бессерверные экземпляры делят одну постоянную базу; тот же SQL и схема везде; тесты без сети |
 | Frontend | **React 19 + Vite + React Router**, TypeScript | SPA, быстрый dev-сервер, сборка в статику, которую раздаёт тот же Express |
 | Иконки / шрифт | `lucide-react`, Inter (`@fontsource-variable/inter`, локально) | Единая иконография; Inter — шрифт сайта PROWEB, кириллица |
-| AI | **Anthropic Claude API** (`@anthropic-ai/sdk`), модель `claude-opus-5-5` (переопределяется `AI_MODEL`) | Tool use для M6, генерация ответа по контексту для M7 |
+| AI | **Google Gemini API** (REST `generateContent`, function calling), модель `GEMINI_MODEL` (по умолчанию `gemini-flash-latest`); альтернатива — **Anthropic Claude API** (`@anthropic-ai/sdk`, `claude-opus-5-5`). Выбор: `GEMINI_API_KEY` → Gemini, иначе `ANTHROPIC_API_KEY` → Claude, иначе офлайн-режим | Function calling для M6, генерация ответа по найденным фрагментам для M7; провайдер меняется переменной окружения, инструменты и проверки прав общие |
 | Поиск RAG | **BM25 + русский стемминг** (собственная реализация, ~150 строк) | Anthropic не предоставляет embeddings; второй провайдер = второй ключ и точка отказа. Интерфейс `Retriever` позволяет заменить на векторный поиск |
 | Тесты | `node:test` + `node:assert` | Встроено, без зависимостей |
 | MCP (M8) | `@modelcontextprotocol/sdk`, stdio-транспорт | Официальный SDK |
@@ -186,7 +186,8 @@ tests/                # node:test
 
 ### 7.1. M6 — CRM Assistant
 
-- **Цикл:** ручной цикл tool use на Messages API (`client.beta.messages.create`, `thinking: adaptive`, `output_config.effort: "low"`, серверный `fallbacks: "default"` при отказе модели). Ручной цикл выбран вместо готового runner, чтобы перед каждым вызовом инструмента выполнять проверку прав и журналирование. Максимум 6 итераций.
+- **Провайдер:** Gemini (`ai/gemini.ts`, цикл function calling: `functionCall` → `executeTool` → `functionResponse`, ответ модели возвращается в историю без изменений) или Claude (ниже) — одинаковые инструменты, системный промпт и серверные проверки.
+- **Цикл (Claude):** ручной цикл tool use на Messages API (`client.beta.messages.create`, `thinking: adaptive`, `output_config.effort: "low"`, серверный `fallbacks: "default"` при отказе модели). Ручной цикл выбран вместо готового runner, чтобы перед каждым вызовом инструмента выполнять проверку прав и журналирование. Максимум 6 итераций.
 - **Инструменты** (определены в `ai/tools.ts`; модель получает **только** инструменты, разрешённые роли; каждый `run(user, input)` повторно проверяет права и scope):
 
 | Инструмент | Роли | Данные |
@@ -249,6 +250,7 @@ tests/                # node:test
 | TEST-AI-01..03 | `assistant.test.ts` (офлайн-режим) | M6-AC-01..03, инструмент финансов отсутствует у teacher |
 | TEST-AI-04..06 | `claude-loop.test.ts` (поддельный Messages API) | цикл tool use: менеджер получает реальные данные; учителю финансовые инструменты не передаются, принудительный вызов отклоняется сервером; сбой API → офлайн-режим |
 | TEST-RAG-01..03 | `rag.test.ts` | M7-AC-01..03 |
+| TEST-AI-07..09, TEST-RAG-05 | `gemini.test.ts` (поддельный generateContent) | function calling: реальные данные менеджеру; учителю финансовые функции не передаются, принудительный вызов отклоняется; ответ модели (с thoughtSignature) возвращается без изменений; ключ только в заголовке; 429 → офлайн; консультант возвращает только процитированные источники |
 | TEST-RAG-04 | `claude-loop.test.ts` | режим Claude: фрагменты в `<source>`, возвращаются только процитированные источники, «нет информации» → без источников |
 | TEST-TG-01 | `telegram.test.ts` | привязка родителя одноразовым кодом, доступ только к своему ребёнку |
 | TEST-TG-02 | `telegram.test.ts` | webhook: неверный секрет → 401; верный → ответ через Bot API; отметка «не был» → уведомление родителю сразу |
@@ -266,7 +268,8 @@ tests/                # node:test
 | `DEMO_PASSWORD` | рекомендуется | пароль демо-аккаунтов |
 | `SESSION_SECRET` | prod: да (≥ 32 символа) | ключ подписи cookie сессии |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | prod (Vercel): да | постоянная общая БД; создаются интеграцией Turso в Vercel |
-| `ANTHROPIC_API_KEY` | нет | без него M6/M7 работают в офлайн-режиме |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | рекомендуется | основной AI-провайдер (ключ передаётся только в заголовке `x-goog-api-key`) |
+| `ANTHROPIC_API_KEY` | нет | альтернативный провайдер; без обоих ключей M6/M7 работают в офлайн-режиме |
 | `AI_MODEL` | нет (`claude-opus-5-5`) | модель |
 | `TELEGRAM_BOT_TOKEN` | нет | включает M8 бота |
 | `TELEGRAM_WEBHOOK_SECRET` | для webhook | ≥ 16 символов, проверяется в `/api/telegram/webhook` |
@@ -306,7 +309,7 @@ tests/                # node:test
 | M3-FR-01..08 | `services/schedule.ts`, `services/attendance.ts`, `routes/groups.ts` | TEST-SCHED-*, TEST-ENR-01, TEST-ATT-* | Реализовано |
 | M4-FR-01..06 | `services/billing.ts`, `routes/finance.ts` | TEST-BILL-01..05 | Реализовано |
 | M5-FR-01..03 | `services/dashboard.ts`, `routes/dashboard.ts` | TEST-DASH-01 | Реализовано |
-| M6-FR-01..08 | `ai/tools.ts`, `ai/assistant.ts` | TEST-AI-01..06 | Реализовано (режим Claude проверен на поддельном API; с реальным ключом — после его добавления) |
+| M6-FR-01..08 | `ai/tools.ts`, `ai/assistant.ts`, `ai/gemini.ts` | TEST-AI-01..09 | Реализовано (режим Claude проверен на поддельном API; с реальным ключом — после его добавления) |
 | M7-FR-01..06 | `ai/rag.ts`, `routes/kb.ts`, `routes/public.ts` | TEST-RAG-01..03 | Реализовано |
 | M8-FR-01 | `mcp/server.ts`, `routes/ai.ts` (`/api/tools`) | api.test «API token (MCP)» + проверка MCP-клиентом | Реализовано |
 | M8-FR-02 | `telegram/bot.ts`, `routes/ai.ts` (webhook), `routes/students.ts` (parents) | TEST-TG-01..02 + ручная проверка с реальным ботом | Реализовано |

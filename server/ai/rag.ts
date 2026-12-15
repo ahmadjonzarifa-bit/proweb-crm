@@ -3,6 +3,7 @@
  */
 import { all, run, nowIso, type DB } from '../db.ts';
 import { aiEnabled, createMessage, textOf } from './claude.ts';
+import { geminiEnabled, geminiGenerate, candidateContent, textOfParts, isBlocked } from './gemini.ts';
 
 // ---------- text processing ----------
 const STOP = new Set(('и в во на с со по к о об обо из за для а но или ли что чтобы как это у же не ни бы то от до при про над под без ' +
@@ -143,7 +144,7 @@ export function relevant(r: Awaited<ReturnType<typeof search>>) {
 }
 
 // ---------- answering ----------
-export interface ConsultAnswer { answer: string; found: boolean; sources: { n: number; document_id: number; title: string; heading: string; excerpt: string }[]; mode: 'claude' | 'offline' }
+export interface ConsultAnswer { answer: string; found: boolean; sources: { n: number; document_id: number; title: string; heading: string; excerpt: string }[]; mode: 'gemini' | 'claude' | 'offline' }
 export const NOT_FOUND = 'В базе знаний нет информации, чтобы точно ответить на этот вопрос. Оставьте заявку — менеджер свяжется с вами и проконсультирует.';
 
 const CONSULT_SYSTEM = [
@@ -180,19 +181,28 @@ export async function consult(db: DB, question: string, ip = ''): Promise<Consul
   const r = await search(db, q);
   const logIt = (found: boolean, mode: string) => run(db, 'INSERT INTO ai_logs (user_id, channel, question, tools, denied, mode, created_at) VALUES (NULL,?,?,?,?,?,?)',
     'consultant', q.slice(0, 500), found ? `hits:${r.hits.length}` : 'no_hits', 0, mode, nowIso());
-  if (!relevant(r)) { await logIt(false, 'gate'); return { answer: NOT_FOUND, found: false, sources: [], mode: aiEnabled() ? 'claude' : 'offline' }; }
+  if (!relevant(r)) { await logIt(false, 'gate'); return { answer: NOT_FOUND, found: false, sources: [], mode: geminiEnabled() ? 'gemini' : aiEnabled() ? 'claude' : 'offline' }; }
 
   const sources = r.hits.map((h, i) => ({ n: i + 1, document_id: h.document_id, title: h.title, heading: h.heading, excerpt: h.text.length > 320 ? h.text.slice(0, 317) + '…' : h.text }));
-  if (aiEnabled()) {
+  const ctx = r.hits.map((h, i) => `<source id="${i + 1}" title="${h.title.replace(/"/g, "'")}" section="${h.heading.replace(/"/g, "'")}">\n${h.text}\n</source>`).join('\n');
+  const grounded = async (text: string, mode: 'gemini' | 'claude'): Promise<ConsultAnswer> => {
+    const notFound = !text || text.includes('нет информации');
+    const cited = new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
+    await logIt(!notFound, mode);
+    if (notFound) return { answer: NOT_FOUND, found: false, sources: [], mode };
+    return { answer: text, found: true, sources: cited.size ? sources.filter((s) => cited.has(s.n)) : sources, mode };
+  };
+  if (geminiEnabled()) {
     try {
-      const ctx = r.hits.map((h, i) => `<source id="${i + 1}" title="${h.title.replace(/"/g, "'")}" section="${h.heading.replace(/"/g, "'")}">\n${h.text}\n</source>`).join('\n');
+      const data = await geminiGenerate({ system: CONSULT_SYSTEM, maxOutputTokens: 1500, contents: [{ role: 'user', parts: [{ text: `${ctx}\n\nВопрос посетителя: ${q}` }] }] });
+      return await grounded(isBlocked(data) ? NOT_FOUND : textOfParts(candidateContent(data)?.parts), 'gemini');
+    } catch (e: any) {
+      console.error('[consultant] Gemini API error, extractive fallback:', e?.status || '', e?.message || e);
+    }
+  } else if (aiEnabled()) {
+    try {
       const resp = await createMessage({ system: CONSULT_SYSTEM, max_tokens: 1500, messages: [{ role: 'user', content: `${ctx}\n\nВопрос посетителя: ${q}` }] });
-      const text = resp.stop_reason === 'refusal' ? NOT_FOUND : textOf(resp.content);
-      const notFound = !text || text.includes('нет информации');
-      const cited = new Set([...text.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1])));
-      await logIt(!notFound, 'claude');
-      if (notFound) return { answer: NOT_FOUND, found: false, sources: [], mode: 'claude' };
-      return { answer: text, found: true, sources: cited.size ? sources.filter((s) => cited.has(s.n)) : sources, mode: 'claude' };
+      return await grounded(resp.stop_reason === 'refusal' ? NOT_FOUND : textOf(resp.content), 'claude');
     } catch (e: any) {
       console.error('[consultant] Claude API error, extractive fallback:', e?.status || '', e?.message || e);
     }
