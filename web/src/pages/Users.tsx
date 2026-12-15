@@ -14,7 +14,7 @@ export function UsersPage() {
   const [edit, setEdit] = useState<any>(null);
   return (
     <>
-      <PageHeader title="Пользователи" sub="Учётные записи и роли" actions={<Button variant="primary" icon={<Plus />} onClick={() => setEdit({ role: 'manager' })}>Новый пользователь</Button>} />
+      <PageHeader title="Пользователи" sub="Учётные записи и роли" actions={<Button variant="primary" icon={<Plus />} onClick={() => setEdit({ role: 'manager' })}>Добавить</Button>} />
       <Card flush>
         {error ? <ErrorState error={error} onRetry={reload} /> : loading && !data ? <Skeleton rows={6} /> : (
           <div className="table-wrap"><table className="table responsive">
@@ -22,10 +22,10 @@ export function UsersPage() {
             <tbody>{data!.map((u) => (
               <tr key={u.id}>
                 <td className="primary-cell">{u.full_name}{u.id === me?.id && <span className="muted"> (вы)</span>}</td><td data-label="E-mail">{u.email}</td>
-                <td data-label="Роль"><Badge tone={ROLE_TONE[u.role]} plain>{ROLE_LABEL[u.role]}</Badge></td>
+                <td data-label="Роль" className="key"><Badge tone={ROLE_TONE[u.role]} plain>{ROLE_LABEL[u.role]}</Badge></td>
                 <td data-label="Статус">{u.is_active ? <Badge tone="success">Активен</Badge> : <Badge>Отключён</Badge>}</td>
-                <td data-label="Создан" className="num">{date(u.created_at)}</td>
-                <td className="right"><Button size="sm" variant="ghost" icon={<Pencil />} aria-label={`Изменить ${u.full_name}`} onClick={() => setEdit(u)} /></td>
+                <td data-label="Создан" className="lbl num">{date(u.created_at)}</td>
+                <td className="act right"><Button size="sm" variant="ghost" icon={<Pencil />} aria-label={`Изменить ${u.full_name}`} onClick={() => setEdit(u)} /></td>
               </tr>
             ))}</tbody>
           </table></div>

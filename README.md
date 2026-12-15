@@ -38,7 +38,7 @@ npm run start:local      # http://localhost:3000
 ## Тесты
 
 ```powershell
-npm test          # 62 теста: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
+npm test          # 63 теста: долг, конвертация, конфликты расписания, посещаемость, права API, AI, RAG, Telegram
 npm run typecheck
 ```
 

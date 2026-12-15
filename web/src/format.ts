@@ -1,7 +1,7 @@
 const nf = new Intl.NumberFormat('ru-RU');
 export const num = (n: number | null | undefined) => (n == null ? '—' : nf.format(n).replace(/ /g, ' '));
 export const money = (n: number | null | undefined) => (n == null ? '—' : `${num(n)} сум`);
-export const compactMoney = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1).replace('.', ',')} млн` : n >= 1000 ? `${Math.round(n / 1000)} тыс` : String(n);
+export const compactMoney = (n: number) => n >= 1_000_000 ? `${String(Math.round(n / 100_000) / 10).replace('.', ',')} млн` : n >= 1000 ? `${Math.round(n / 1000)} тыс` : String(n);
 export const date = (d: string | null | undefined) => (d ? d.slice(0, 10).split('-').reverse().join('.') : '—');
 export const dateTime = (d: string | null | undefined) => {
   if (!d) return '—';

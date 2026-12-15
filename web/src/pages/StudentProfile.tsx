@@ -34,7 +34,7 @@ export function StudentProfilePage() {
           <dl className="dl" style={{ gridTemplateColumns: 'auto 1fr', columnGap: 16 }}>
             {s.phone !== undefined && <><dt>Телефон</dt><dd className="num">{s.phone}</dd></>}
             {s.email && <><dt>E-mail</dt><dd>{s.email}</dd></>}
-            {s.parent_name && <><dt>Родитель</dt><dd>{s.parent_name}{s.parent_phone ? `, ${s.parent_phone}` : ''}</dd></>}
+            {s.parent_name && <><dt>Родитель</dt><dd>{s.parent_name.replace(/^Родитель:\s*/, '')}{s.parent_phone ? `, ${s.parent_phone}` : ''}</dd></>}
             {s.lead_id && <><dt>Источник</dt><dd>Из лида #{s.lead_id}</dd></>}
             {s.phone === undefined && <><dt>Группы</dt><dd>{s.enrollments.filter((e: any) => e.status === 'active').map((e: any) => e.group_name).join(', ') || '—'}</dd></>}
           </dl>
@@ -83,8 +83,8 @@ function GroupsTab({ s, onChanged }: { s: any; onChanged: () => void }) {
               <td data-label="Курс">{e.course}{e.monthly_price != null && <div className="muted small num nowrap">{money(e.monthly_price)}/мес</div>}</td>
               <td data-label="Расписание" className="nowrap">{daysLabel(e.days)} {e.start_time}–{e.end_time}</td>
               <td data-label="Преподаватель">{e.teacher}</td>
-              <td data-label="Статус">{e.status === 'active' ? <Badge tone="success">Учится с {date(e.joined_at)}</Badge> : <Badge>Выбыл {date(e.left_at)}</Badge>}</td>
-              <td className="right">{e.status === 'active' && can('enroll') && <Button size="sm" variant="ghost" icon={<LeaveIcon />} onClick={() => leave(e)}>Исключить</Button>}</td>
+              <td data-label="Статус" className="key">{e.status === 'active' ? <Badge tone="success">Учится с {date(e.joined_at)}</Badge> : <Badge>Выбыл {date(e.left_at)}</Badge>}</td>
+              <td className="act low right">{e.status === 'active' && can('enroll') && <Button size="sm" variant="ghost" icon={<LeaveIcon />} onClick={() => leave(e)}>Исключить</Button>}</td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -111,9 +111,9 @@ function LedgerTab({ id, onChanged }: { id: number; onChanged: () => void }) {
                 {e.kind === 'charge' ? <>Начисление{e.period ? ` за ${monthName(e.period)}` : ''}</> : <>Оплата · {METHOD_LABEL[e.method]}</>}
                 <div className="muted small">{e.voided_at ? `Аннулировано: ${e.void_reason}` : e.description || e.created_by_name || ''}</div>
               </td>
-              <td className="right num money nowrap" data-label="Сумма" style={{ color: e.voided_at ? undefined : e.kind === 'payment' ? 'var(--success)' : undefined, fontWeight: 600 }}>{e.kind === 'payment' ? '−' : '+'}{money(e.amount)}</td>
-              <td className="right num nowrap" data-label="Остаток">{e.balance_after > 0 ? money(e.balance_after) : e.balance_after < 0 ? `переплата ${money(-e.balance_after)}` : '0'}</td>
-              {can('finance.void') && <td className="right">{!e.voided_at && <Button size="sm" variant="ghost" icon={<Ban />} aria-label="Аннулировать" title="Аннулировать" onClick={() => setVoiding(e)} />}</td>}
+              <td className="key right num money nowrap" data-label="Сумма" style={{ color: e.voided_at ? undefined : e.kind === 'payment' ? 'var(--success)' : undefined, fontWeight: 600 }}>{e.kind === 'payment' ? '−' : '+'}{money(e.amount)}</td>
+              <td className="lbl right num nowrap" data-label="Остаток">{e.balance_after > 0 ? money(e.balance_after) : e.balance_after < 0 ? `переплата ${money(-e.balance_after)}` : '0'}</td>
+              {can('finance.void') && <td className="act right">{!e.voided_at && <Button size="sm" variant="ghost" icon={<Ban />} aria-label="Аннулировать" title="Аннулировать" onClick={() => setVoiding(e)} />}</td>}
             </tr>
           ))}</tbody>
         </table></div>
@@ -164,7 +164,7 @@ function PaymentModal({ student, onClose, onDone }: { student: any; onClose: () 
   return (
     <Modal title="Принять оплату" onClose={onClose} footer={<><Button onClick={onClose}>Отмена</Button><Button variant="primary" type="submit" form="pay-form" loading={busy} disabled={!(amt > 0)}>Принять {amt > 0 ? money(amt) : ''}</Button></>}>
       <form id="pay-form" className="stack" onSubmit={submit}>
-        <p className="muted">{student.full_name} · текущий долг: <b style={{ color: debt ? 'var(--danger)' : undefined }}>{money(debt)}</b></p>
+        <p className="muted">{student.full_name} · текущий долг: <b className="nowrap" style={{ color: debt ? 'var(--danger)' : undefined }}>{money(debt)}</b></p>
         {err && !err.field && <Alert tone="danger">{err.message}</Alert>}
         <div className="form-grid">
           <Field label="Сумма, сум" error={err?.field === 'amount' ? err.message : null}>{(id) => <Input id={id} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d\s]/g, ''))} autoFocus required />}</Field>

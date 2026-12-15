@@ -15,6 +15,14 @@ export function periodRange(key: string): { key: PeriodKey; from: string; to: st
   return { key: 'month', from: t.slice(0, 7) + '-01', to: t };
 }
 
+/** The stretch right before the period, of comparable length: month to date → the same days of the previous month. */
+export function compareRange(p: { key: PeriodKey; from: string; to: string }): { from: string; to: string } {
+  if (p.key === '90d') return { from: addDays(p.from, -90), to: addDays(p.from, -1) };
+  const lastDay = addDays(p.from, -1), first = lastDay.slice(0, 7) + '-01';
+  const sameDay = lastDay.slice(0, 8) + p.to.slice(8);
+  return { from: first, to: p.key === 'month' && sameDay < lastDay ? sameDay : lastDay };
+}
+
 export async function funnel(db: DB, from: string, to: string) {
   const rows = await all<{ stage: string; n: number }>(db,
     'SELECT stage, COUNT(*) AS n FROM leads WHERE substr(created_at,1,10) BETWEEN ? AND ? GROUP BY stage', from, to);
@@ -39,20 +47,24 @@ export async function attendanceRate(db: DB, from: string, to: string, groupIds:
 
 /** PRD §5.1 metrics. `full` adds education block (admin only). */
 export async function dashboard(db: DB, periodKey: string, full: boolean) {
-  const p = periodRange(periodKey);
-  const activeStudents = (await get<{ n: number }>(db, "SELECT COUNT(DISTINCT student_id) AS n FROM enrollments e JOIN groups g ON g.id = e.group_id WHERE e.status='active' AND g.status='active'"))!.n;
-  const activeGroups = (await get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM groups WHERE status='active'"))!.n;
-  const money = await paymentsSummary(db, p.from, p.to);
-  const debt = await totalDebt(db);
-  const f = await funnel(db, p.from, p.to);
+  const p = periodRange(periodKey), c = compareRange(p);
+  // independent reads run in parallel: with a remote database each one is a network round trip
+  const [students, groups, money, debt, f, before, beforeLeads, debtors, months, education] = await Promise.all([
+    get<{ n: number }>(db, "SELECT COUNT(DISTINCT student_id) AS n FROM enrollments e JOIN groups g ON g.id = e.group_id WHERE e.status='active' AND g.status='active'"),
+    get<{ n: number }>(db, "SELECT COUNT(*) AS n FROM groups WHERE status='active'"),
+    paymentsSummary(db, p.from, p.to), totalDebt(db), funnel(db, p.from, p.to),
+    paymentsSummary(db, c.from, c.to), funnel(db, c.from, c.to),
+    listDebtors(db), monthly(db, 6), full ? attendanceRate(db, p.from, p.to) : null,
+  ]);
   return {
     period: p,
-    students: { active: activeStudents, groups_active: activeGroups },
+    compare: { ...c, received: before.received, new_leads: beforeLeads.total },
+    students: { active: students!.n, groups_active: groups!.n },
     finance: { received: money.received, payments_count: money.payments_count, charged: money.charged, debt_total: debt.total, debtors: debt.debtors },
     sales: { new_leads: f.total, funnel: f.by_stage, conversion: f.conversion },
-    top_debtors: (await listDebtors(db)).slice(0, 5).map(({ student_id, full_name, debt, groups }) => ({ student_id, full_name, debt, groups })),
-    monthly: await monthly(db, 6),
-    education: full ? await attendanceRate(db, p.from, p.to) : null,
+    top_debtors: debtors.slice(0, 6).map(({ student_id, full_name, debt, groups }) => ({ student_id, full_name, debt, groups })),
+    monthly: months,
+    education,
   };
 }
 

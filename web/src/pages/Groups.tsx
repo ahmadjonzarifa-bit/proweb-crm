@@ -38,11 +38,11 @@ function GroupsTable({ q, onEdit }: { q: ReturnType<typeof useApi<any[]>>; onEdi
           <tbody>{q.data!.map((g) => (
             <tr key={g.id} className="link" onClick={() => nav(`/groups/${g.id}`)}>
               <td className="primary-cell"><b>{g.name}</b></td><td data-label="Курс">{g.course}</td><td data-label="Преподаватель">{g.teacher}</td>
-              <td data-label="Расписание" className="nowrap">{daysLabel(g.days)} · <span className="num">{g.start_time}–{g.end_time}</span></td>
-              <td data-label="Аудитория">{g.classroom}</td>
-              <td data-label="Студенты" className="num">{g.students}/{g.capacity}{g.students >= g.capacity && <span className="muted small"> · мест нет</span>}</td>
-              <td data-label="Статус">{g.status === 'active' ? <Badge tone="success">Идёт</Badge> : <Badge>Завершена</Badge>}</td>
-              {onEdit && <td className="right"><Button size="sm" variant="ghost" icon={<Pencil />} aria-label={`Изменить ${g.name}`} onClick={(e) => { e.stopPropagation(); onEdit(g); }} /></td>}
+              <td data-label="Расписание" className="nowrap">{daysLabel(g.days)}, <span className="num">{g.start_time}–{g.end_time}</span></td>
+              <td data-label="Аудитория" className="lbl">{g.classroom}</td>
+              <td data-label="Студенты" className="lbl num">{g.students}/{g.capacity}{g.students >= g.capacity && <span className="muted small"> · мест нет</span>}</td>
+              <td data-label="Статус" className="key">{g.status === 'active' ? <Badge tone="success">Идёт</Badge> : <Badge>Завершена</Badge>}</td>
+              {onEdit && <td className="act right"><Button size="sm" variant="ghost" icon={<Pencil />} aria-label={`Изменить ${g.name}`} onClick={(e) => { e.stopPropagation(); onEdit(g); }} /></td>}
             </tr>
           ))}</tbody>
         </table></div>
@@ -120,9 +120,9 @@ function CoursesTab() {
           <thead><tr><th>Курс</th><th>Описание</th><th className="right">Стоимость в месяц</th><th>Длительность</th><th>Статус</th>{can('courses.write') && <th />}</tr></thead>
           <tbody>{data!.map((c) => (
             <tr key={c.id}><td className="primary-cell"><b>{c.name}</b></td><td data-label="Описание" className="muted">{c.description}</td>
-              <td data-label="Стоимость" className="right num nowrap">{money(c.monthly_price)}</td><td data-label="Длительность">{c.duration_months} мес.</td>
+              <td data-label="Стоимость" className="key right num nowrap">{money(c.monthly_price)}</td><td data-label="Длительность">{c.duration_months} мес.</td>
               <td data-label="Статус">{c.is_active ? <Badge tone="success">В продаже</Badge> : <Badge>Снят</Badge>}</td>
-              {can('courses.write') && <td className="right"><Button size="sm" variant="ghost" icon={<Pencil />} aria-label={`Изменить ${c.name}`} onClick={() => setEdit(c)} /></td>}</tr>
+              {can('courses.write') && <td className="act right"><Button size="sm" variant="ghost" icon={<Pencil />} aria-label={`Изменить ${c.name}`} onClick={() => setEdit(c)} /></td>}</tr>
           ))}</tbody>
         </table></div>
       )}

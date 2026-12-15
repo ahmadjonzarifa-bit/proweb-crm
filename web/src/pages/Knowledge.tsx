@@ -47,11 +47,11 @@ export function KnowledgePage() {
               <thead><tr><th>Документ</th><th>Статус</th><th>Версия</th><th>Фрагменты</th><th>Обновлён</th><th /></tr></thead>
               <tbody>{data!.map((d) => (
                 <tr key={d.id}>
-                  <td className="primary-cell"><button className="btn btn-ghost btn-sm" style={{ padding: 0, height: 'auto', color: 'var(--text)', fontWeight: 600 }} onClick={() => setView(d.id)}><FileText size={15} /> {d.title}</button><div className="muted small">{d.filename} · {num(Math.round(d.size / 1024 * 10) / 10)} КБ</div></td>
-                  <td data-label="Статус">{d.is_published ? <Badge tone="success">Опубликован</Badge> : <Badge>Скрыт</Badge>}</td>
-                  <td data-label="Версия" className="num">v{d.version}</td><td data-label="Фрагменты" className="num">{d.chunks}</td>
-                  <td data-label="Обновлён" className="num nowrap">{dateTime(d.updated_at)}</td>
-                  <td className="right nowrap">
+                  <td className="primary-cell"><button className="doc-link" onClick={() => setView(d.id)}><FileText size={15} /> {d.title}</button><div className="muted small">{d.filename} · {num(Math.round(d.size / 1024 * 10) / 10)} КБ</div></td>
+                  <td data-label="Статус" className="key">{d.is_published ? <Badge tone="success">Опубликован</Badge> : <Badge>Скрыт</Badge>}</td>
+                  <td data-label="Версия" className="num">v{d.version}</td><td data-label="Фрагменты" className="lbl num">{d.chunks}</td>
+                  <td data-label="Обновлён" className="lbl num nowrap">{dateTime(d.updated_at)}</td>
+                  <td className="act low right nowrap">
                     <Button size="sm" variant="ghost" icon={<RefreshCw />} aria-label="Заменить файл" title="Заменить файл" onClick={() => pick(d.id)} />
                     <Button size="sm" variant="ghost" icon={d.is_published ? <EyeOff /> : <Eye />} aria-label={d.is_published ? 'Скрыть' : 'Опубликовать'} title={d.is_published ? 'Снять с публикации' : 'Опубликовать'} onClick={() => toggle(d)} />
                     <Button size="sm" variant="ghost" icon={<Trash2 />} aria-label="Удалить" title="Удалить" onClick={() => remove(d)} />

@@ -34,9 +34,12 @@
   --fs-metric: 28px; --lh-metric: 34px;
 
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px; --s10: 40px;
-  --r-sm: 6px; --r-md: 10px; --r-lg: 14px;
+  --r-card: 16px; --r-panel: 12px; --r-md: 10px; --r-sm: 7px;
   --shadow-1: 0 1px 2px rgba(16, 24, 40, .06);
+  --shadow-hover: 0 1px 3px rgba(16, 24, 40, .08), 0 8px 24px -12px rgba(16, 24, 40, .14);
   --shadow-2: 0 12px 32px rgba(16, 24, 40, .16);
   --ease: cubic-bezier(.2, .8, .2, 1);
+  --dur-fast: 150ms; --dur-base: 240ms; --dur-enter: 420ms;
+  --grid: #EEF1F6;
   --sidebar: 240px;
 }

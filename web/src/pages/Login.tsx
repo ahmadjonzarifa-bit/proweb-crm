@@ -45,8 +45,8 @@ export function LoginPage() {
           <Field label="Пароль">{(id) => <Input id={id} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />}</Field>
           <Button variant="primary" type="submit" loading={busy} disabled={!email || !password}>Войти</Button>
           <div className="demo-box">
-            Демо-доступы (пароль указан в материалах сдачи):
-            <div className="row-wrap">{DEMO.map(([e, l]) => <Button key={e} type="button" size="sm" variant="ghost" onClick={() => setEmail(e)}>{l}</Button>)}</div>
+            Демо-доступ: выберите роль и введите пароль из материалов сдачи
+            <div className="demo-roles">{DEMO.map(([e, l]) => <Button key={e} type="button" size="sm" variant="secondary" onClick={() => setEmail(e)}>{l}</Button>)}</div>
           </div>
         </form>
       </section>

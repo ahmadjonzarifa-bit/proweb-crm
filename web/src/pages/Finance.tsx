@@ -50,7 +50,7 @@ function PaymentsTab() {
                 <tr key={p.id} className={p.voided_at ? 'voided' : ''}>
                   <td data-label="Дата" className="num nowrap">{date(p.paid_at)}</td>
                   <td className="primary-cell"><Link to={`/students/${p.student_id}`}>{p.student_name}</Link></td>
-                  <td data-label="Сумма" className="right num money nowrap" style={{ fontWeight: 600 }}>{money(p.amount)}</td>
+                  <td data-label="Сумма" className="key right num money nowrap" style={{ fontWeight: 600 }}>{money(p.amount)}</td>
                   <td data-label="Способ">{METHOD_LABEL[p.method]}</td><td data-label="Принял">{p.created_by_name || '—'}</td>
                   <td data-label="Комментарий" className="muted">{p.voided_at ? <Badge tone="danger">Аннулирован: {p.void_reason}</Badge> : p.comment}</td>
                 </tr>
@@ -84,8 +84,8 @@ function DebtorsTab() {
             <tbody>{data!.map((d) => (
               <tr key={d.student_id} className="link" onClick={() => nav(`/students/${d.student_id}`)}>
                 <td className="primary-cell">{d.full_name}</td><td data-label="Группы">{d.groups || '—'}</td><td data-label="Телефон" className="num nowrap">{d.phone}</td>
-                <td data-label="Начислено" className="right num nowrap">{money(d.charged)}</td><td data-label="Оплачено" className="right num nowrap">{money(d.paid)}</td>
-                <td data-label="Долг" className="right"><Money value={d.debt} tone="debt" /></td>
+                <td data-label="Начислено" className="lbl right num nowrap">{money(d.charged)}</td><td data-label="Оплачено" className="lbl right num nowrap">{money(d.paid)}</td>
+                <td data-label="Долг" className="key right"><Money value={d.debt} tone="debt" /></td>
               </tr>
             ))}</tbody>
           </table></div>

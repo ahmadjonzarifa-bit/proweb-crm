@@ -106,7 +106,7 @@ export async function seedDemo(db: DB, opts: { password?: string; quiet?: boolea
         const name = mkName(), phone = mkPhone();
         const joined = i < g.n - 2 ? grp.start_date : addDays(grp.start_date, 30 + Math.floor(rnd() * 20));
         const sid = srun(m, 'INSERT INTO students (full_name, phone, phone_norm, parent_name, parent_phone, notes, created_at) VALUES (?,?,?,?,?,?,?)',
-          name, phone, normPhone(phone), rnd() < 0.6 ? `Родитель: ${pick(FIRST_F)} ${fem(name.split(' ')[0].replace(/а$/, ''))}` : null, rnd() < 0.6 ? mkPhone() : null, '', joined + 'T09:00:00.000Z').id;
+          name, phone, normPhone(phone), rnd() < 0.6 ? `${pick(FIRST_F)} ${fem(name.split(' ')[0].replace(/а$/, ''))}` : null, rnd() < 0.6 ? mkPhone() : null, '', joined + 'T09:00:00.000Z').id;
         studentIds.push(sid);
         const eid = srun(m, "INSERT INTO enrollments (group_id, student_id, status, joined_at) VALUES (?,?, 'active', ?)", g.id, sid, joined).id;
         // monthly charges from join month to current month

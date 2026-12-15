@@ -248,6 +248,7 @@ tests/                # node:test
 | TEST-ATT-01..02 | `attendance.test.ts` | PRD M3-AC-03, 04 |
 | TEST-AUTH-01..05 | `api.test.ts` (HTTP через `app.listen(0)`) | PRD M1-AC-01..05 + CSRF-заголовок |
 | TEST-DASH-01 | `dashboard.test.ts` | M5-AC-01 |
+| TEST-DASH-02 | `dashboard.test.ts` | отрезок сравнения той же длины, короткий месяц, сумма совпадает с прямым запросом |
 | TEST-AI-01..03 | `assistant.test.ts` (офлайн-режим) | M6-AC-01..03, инструмент финансов отсутствует у teacher |
 | TEST-AI-04..06 | `claude-loop.test.ts` (поддельный Messages API) | цикл tool use: менеджер получает реальные данные; учителю финансовые инструменты не передаются, принудительный вызов отклоняется сервером; сбой API → офлайн-режим |
 | TEST-RAG-01..03 | `rag.test.ts` | M7-AC-01..03 |
@@ -311,7 +312,7 @@ tests/                # node:test
 | M2-FR-01..06 | `services/leads.ts`, `routes/leads.ts`, `routes/public.ts` | TEST-LEAD-01..04 | Реализовано |
 | M3-FR-01..08 | `services/schedule.ts`, `services/attendance.ts`, `routes/groups.ts` | TEST-SCHED-*, TEST-ENR-01, TEST-ATT-* | Реализовано |
 | M4-FR-01..06 | `services/billing.ts`, `routes/finance.ts` | TEST-BILL-01..05 | Реализовано |
-| M5-FR-01..03 | `services/dashboard.ts`, `routes/dashboard.ts` | TEST-DASH-01 | Реализовано |
+| M5-FR-01..03 | `services/dashboard.ts`, `routes/dashboard.ts` | TEST-DASH-01, 02 | Реализовано |
 | M6-FR-01..08 | `ai/tools.ts`, `ai/assistant.ts`, `ai/gemini.ts` | TEST-AI-01..09 | Реализовано (режим Claude проверен на поддельном API; с реальным ключом — после его добавления) |
 | M7-FR-01..06 | `ai/rag.ts`, `routes/kb.ts`, `routes/public.ts` | TEST-RAG-01..03 | Реализовано |
 | M8-FR-01 | `mcp/server.ts`, `routes/ai.ts` (`/api/tools`) | api.test «API token (MCP)» + проверка MCP-клиентом | Реализовано |

@@ -16,9 +16,11 @@ export function SettingsPage() {
           <Card title="Профиль"><dl className="dl"><dt>Имя</dt><dd>{user!.full_name}</dd><dt>E-mail</dt><dd>{user!.email}</dd><dt>Роль</dt><dd>{ROLE_LABEL[user!.role]}</dd></dl></Card>
           <PasswordCard />
         </div>
-        {can('tokens.manage') && <TokensCard />}
+        <div className="stack">
+          {can('tokens.manage') && <TokensCard />}
+          {can('users.manage') && <TelegramCard />}
+        </div>
       </div>
-      {can('users.manage') && <div style={{ marginTop: 16 }}><TelegramCard /></div>}
       {can('audit.read') && <div style={{ marginTop: 16 }}><AuditCard /></div>}
     </>
   );

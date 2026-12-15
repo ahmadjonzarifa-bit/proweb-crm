@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type ButtonHTMLAttributes, type InputHTMLAttributes, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle, Inbox, RefreshCw, Lock, ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { createPortal } from 'react-dom';
@@ -60,21 +60,78 @@ export function PageHeader({ title, sub, actions, back }: { title: ReactNode; su
 }
 
 // ---------- Tabs / segmented ----------
+/** Position of the selected option, so the marker can glide to it instead of jumping (DESIGN §10). */
+function useMarker(value: string, selector: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ x: number; w: number } | null>(null);
+  const [live, setLive] = useState(false); // no glide on the very first placement
+  useLayoutEffect(() => {
+    const wrap = ref.current;
+    if (!wrap) return;
+    const measure = () => { const el = wrap.querySelector<HTMLElement>(selector); if (el) setBox({ x: el.offsetLeft, w: el.offsetWidth }); };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(wrap);
+    for (const c of wrap.children) ro.observe(c);
+    const raf = requestAnimationFrame(() => setLive(true));
+    return () => { ro.disconnect(); cancelAnimationFrame(raf); };
+  }, [value, selector]);
+  const marker = box && <span className={`marker ${live ? 'live' : ''}`} aria-hidden style={{ width: box.w, transform: `translateX(${box.x}px)` }} />;
+  return { ref, marker };
+}
+
 export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode }[] }) {
+  const { ref, marker } = useMarker(value, '[aria-selected="true"]');
+  function onKey(e: React.KeyboardEvent) {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const i = (items.findIndex((it) => it.value === value) + step + items.length) % items.length;
+    onChange(items[i].value);
+    ref.current?.querySelectorAll<HTMLElement>('[role="tab"]')[i]?.focus();
+  }
   return (
-    <div className="tabs" role="tablist">
+    <div className="tabs" role="tablist" ref={ref} onKeyDown={onKey}>
+      {marker}
       {items.map((it) => (
-        <button key={it.value} role="tab" className="tab" aria-selected={value === it.value} onClick={() => onChange(it.value)}>{it.label}</button>
+        <button key={it.value} role="tab" className="tab" aria-selected={value === it.value} tabIndex={value === it.value ? 0 : -1}
+          onClick={(e) => { onChange(it.value); e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' }); }}>{it.label}</button>
       ))}
     </div>
   );
 }
 export function Segmented<T extends string>({ value, onChange, items, label }: { value: T; onChange: (v: T) => void; items: { value: T; label: ReactNode }[]; label: string }) {
+  const { ref, marker } = useMarker(value, '[aria-pressed="true"]');
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div className="seg" role="group" aria-label={label} ref={ref}>
+      {marker}
       {items.map((it) => <button key={it.value} type="button" aria-pressed={value === it.value} onClick={() => onChange(it.value)}>{it.label}</button>)}
     </div>
   );
+}
+
+// ---------- Number that glides to its new value ----------
+const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Shows the value as is on first render and tweens only when it changes, so motion always means "this number changed". */
+export function NumberTween({ value, format }: { value: number; format: (n: number) => string }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    const a = from.current;
+    if (a === value) return;
+    if (still()) { from.current = value; setShown(value); return; }
+    const t0 = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / 600), v = a + (value - a) * (1 - (1 - k) ** 3);
+      from.current = v;
+      setShown(v);
+      if (k < 1) raf = requestAnimationFrame(tick); else from.current = value;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <><span aria-hidden className="num">{format(Math.round(shown))}</span><span className="sr-only">{format(value)}</span></>;
 }
 
 // ---------- Modal / Drawer ----------

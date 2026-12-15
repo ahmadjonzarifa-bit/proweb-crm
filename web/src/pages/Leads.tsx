@@ -49,7 +49,7 @@ export function LeadsPage() {
                   <b>{l.full_name}</b>
                   <span className="muted small">{l.course || 'Курс не выбран'}</span>
                   <span className="row small muted"><Phone size={12} /> <span className="num">{l.phone}</span></span>
-                  <span className="row small muted">{SOURCE_LABEL[l.source] || l.source}<span className="spacer" />{s === 'paid' || s === 'lost' ? date(l.updated_at) : `${daysAgo(l.updated_at)} дн. в этапе`}</span>
+                  <span className="row small muted"><span className="ellipsis">{SOURCE_LABEL[l.source] || l.source}</span><span className="spacer" /><span className="nowrap" title="Последнее изменение">{s === 'paid' || s === 'lost' ? date(l.updated_at) : daysAgo(l.updated_at) ? `${daysAgo(l.updated_at)} дн. в этапе` : 'сегодня'}</span></span>
                 </button>
               )) : <div className="kcol-empty">Нет лидов</div>}
             </div>
@@ -64,7 +64,7 @@ export function LeadsPage() {
                 <tbody>{slice.map((l) => (
                   <tr key={l.id} className="link" onClick={() => setOpenId(l.id)}>
                     <td className="primary-cell">{l.full_name}</td><td data-label="Телефон" className="num nowrap">{l.phone}</td><td data-label="Курс">{l.course || '—'}</td>
-                    <td data-label="Этап"><Badge tone={STAGE_TONE[l.stage]}>{STAGE_LABEL[l.stage]}</Badge></td><td data-label="Источник">{SOURCE_LABEL[l.source] || l.source}</td>
+                    <td data-label="Этап" className="key"><Badge tone={STAGE_TONE[l.stage]}>{STAGE_LABEL[l.stage]}</Badge></td><td data-label="Источник">{SOURCE_LABEL[l.source] || l.source}</td>
                     <td data-label="Менеджер">{l.manager || '—'}</td><td data-label="Создан" className="num">{date(l.created_at)}</td>
                   </tr>
                 ))}</tbody>

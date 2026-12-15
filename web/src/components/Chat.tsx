@@ -27,7 +27,7 @@ export function Composer({ onSend, busy, placeholder }: { onSend: (text: string)
   return (
     <form className="composer" onSubmit={submit}>
       <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label="Сообщение" maxLength={1000} />
-      <Button variant="primary" type="submit" icon={<Send />} disabled={!text.trim() || busy} aria-label="Отправить">Спросить</Button>
+      <Button variant="primary" type="submit" icon={<Send />} disabled={!text.trim() || busy} aria-label="Отправить"><span className="wide-only">Спросить</span></Button>
     </form>
   );
 }

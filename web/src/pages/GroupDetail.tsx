@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Pencil, UserPlus, Check } from 'lucide-react';
 import { useApi } from '../hooks.ts';
@@ -26,7 +26,7 @@ export function GroupDetailPage() {
   return (
     <>
       <PageHeader title={`Группа ${g.name}`} back={user?.role === 'student' ? undefined : { to: '/groups', label: 'Группы' }}
-        sub={<>{g.course} · {daysLabel(g.days)} <span className="num">{g.start_time}–{g.end_time}</span> · ауд. {g.classroom} · {g.teacher}</>}
+        sub={<>{g.course} · {daysLabel(g.days)}, <span className="num">{g.start_time}–{g.end_time}</span> · ауд. {g.classroom} · {g.teacher}</>}
         actions={<>
           {can('enroll') && <Button icon={<UserPlus />} onClick={() => setAdding(true)} disabled={g.students >= g.capacity}>Добавить студента</Button>}
           {can('groups.write') && <Button icon={<Pencil />} onClick={() => setEditing(true)}>Изменить</Button>}
@@ -75,12 +75,18 @@ function AttendanceCard({ group, dates, selected, onSelect, onSaved }: { group: 
       toast(r.changed ? `Посещаемость сохранена (${r.changed} изм.)` : 'Изменений нет'); lesson.reload(); onSaved();
     } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
   }
+  const datesRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { // bring the chosen lesson into view inside the strip, without moving the page
+    const strip = datesRef.current, chip = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (strip && chip) strip.scrollTo({ left: chip.offsetLeft - strip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2, behavior: 'smooth' });
+  }, [selected, dates.length]);
   const L = lesson.data;
-  const counts = Object.values(marks).reduce((a: any, s) => { if (s) a[s] = (a[s] || 0) + 1; return a; }, {});
+  const dirty = !!L && (!L.marked || L.roster.some((r: any) => (marks[r.student_id] || '') !== (r.status || '')));
+  const counts: any = Object.values(marks).reduce((a: any, s) => { if (s) a[s] = (a[s] || 0) + 1; return a; }, {});
   return (
-    <Card title="Посещаемость" actions={L?.editable && L.roster.length > 0 && <Button variant="primary" size="sm" icon={<Check />} loading={busy} onClick={save}>Сохранить отметки</Button>}>
+    <Card title="Посещаемость">
       <div className="stack">
-        <div className="dates" role="group" aria-label="Даты занятий">
+        <div className="dates" role="group" aria-label="Даты занятий" ref={datesRef}>
           {dates.map((d) => (
             <button key={d.date} className={`date-chip ${d.marked ? 'marked' : ''} ${d.date > t ? 'future' : ''}`} aria-pressed={selected === d.date} disabled={d.date > t} onClick={() => onSelect(d.date)} title={d.marked ? 'Отмечено' : d.date > t ? 'Будущее занятие' : 'Не отмечено'}>
               <small>{DAY_SHORT[weekdayOf(d.date)]}</small>{date(d.date).slice(0, 5)}
@@ -92,25 +98,26 @@ function AttendanceCard({ group, dates, selected, onSelect, onSaved }: { group: 
             <div className="row-wrap">
               <b>{DAY_SHORT[weekdayOf(selected)]}, {date(selected)}</b>
               {L.marked ? <Badge tone="success">Отмечено</Badge> : <Badge tone="warning">Не отмечено</Badge>}
-              <span className="muted small">Был: {counts.present || 0} · Не был: {counts.absent || 0} · Уваж.: {counts.excused || 0}</span>
             </div>
             {!L.editable && L.reason && <Alert tone="warning">{L.reason}</Alert>}
             {err && <Alert tone="danger">{err}</Alert>}
             {L.roster.length ? (
-              <div className="table-wrap"><table className="table">
-                <tbody>{L.roster.map((r: any) => (
-                  <tr key={r.student_id}>
-                    <td>{r.full_name}</td>
-                    <td className="right">
-                      <div className="att-toggle" role="group" aria-label={`Отметка: ${r.full_name}`}>
-                        {(['present', 'absent', 'excused'] as const).map((s) => (
-                          <button key={s} type="button" className={s} aria-pressed={marks[r.student_id] === s} disabled={!L.editable} onClick={() => setMarks({ ...marks, [r.student_id]: s })}>{ATT_LABEL[s]}</button>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                ))}</tbody>
-              </table></div>
+              <>
+                <ul className="att-list">{L.roster.map((r: any) => (
+                  <li key={r.student_id}>
+                    <span>{r.full_name}</span>
+                    <div className="att-toggle" role="group" aria-label={`Отметка: ${r.full_name}`}>
+                      {(['present', 'absent', 'excused'] as const).map((s) => (
+                        <button key={s} type="button" className={s} aria-pressed={marks[r.student_id] === s} disabled={!L.editable} onClick={() => setMarks({ ...marks, [r.student_id]: s })}>{ATT_LABEL[s]}</button>
+                      ))}
+                    </div>
+                  </li>
+                ))}</ul>
+                <div className="att-foot">
+                  <span className="num">Был {counts.present || 0}, не был {counts.absent || 0}, уваж. {counts.excused || 0}</span>
+                  {L.editable && <Button variant="primary" icon={<Check />} loading={busy} disabled={!dirty} onClick={save}>{dirty ? 'Сохранить отметки' : 'Сохранено'}</Button>}
+                </div>
+              </>
             ) : <EmptyState title="На эту дату в группе не было студентов" />}
           </>
         )}

@@ -42,7 +42,7 @@ export function StudentsPage() {
                   <td className="primary-cell"><a href={`/students/${s.id}`} onClick={(e) => e.preventDefault()}>{s.full_name}</a></td>
                   <td data-label="Группы">{s.groups || <span className="muted">нет активных групп</span>}</td>
                   {contacts && <td data-label="Телефон" className="num nowrap">{s.phone}</td>}
-                  {finance && <td data-label="Баланс" className="right">{s.debt > 0 ? <Money value={s.debt} tone="debt" /> : s.balance < 0 ? <Badge tone="info">Переплата</Badge> : <Badge tone="success">Оплачено</Badge>}</td>}
+                  {finance && <td data-label="Баланс" className="key right">{s.debt > 0 ? <Money value={s.debt} tone="debt" /> : s.balance < 0 ? <Badge tone="info">Переплата</Badge> : <Badge tone="success">Оплачено</Badge>}</td>}
                 </tr>
               ))}</tbody>
             </table></div>

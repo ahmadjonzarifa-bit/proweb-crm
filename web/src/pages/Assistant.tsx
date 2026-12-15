@@ -37,7 +37,7 @@ export function AssistantPage() {
     <div className="chat">
       <div className="ai-head">
         <span className="ai-mark" aria-hidden />
-        <div><h1>AI-ассистент CRM</h1><p>Отвечает по данным CRM с вашими правами: {ROLE_LABEL[user!.role].toLowerCase()}</p></div>
+        <div><h1>AI-ассистент</h1><p><span className="wide-only">Отвечает по данным CRM с вашими правами: </span><span className="narrow-only">Права: </span>{ROLE_LABEL[user!.role].toLowerCase()}</p></div>
         <span className="spacer" />
         {info.data?.mode === 'offline' && <Badge tone="info">Базовый режим</Badge>}
         {items.length > 0 && <Button size="sm" variant="ghost" icon={<RotateCcw />} onClick={() => setItems([])} style={{ color: 'var(--nav-muted)' }}>Новый диалог</Button>}
@@ -50,7 +50,7 @@ export function AssistantPage() {
             {info.data && <p className="muted small">Доступные источники: {info.data.tools.map((t: any) => t.label).join(', ')}</p>}
           </div>
         } />
-        <Composer onSend={send} busy={busy} placeholder="Например: кто из группы AI-1 не заплатил?" />
+        <Composer onSend={send} busy={busy} placeholder="Спросите о группах, расписании, посещаемости" />
       </div>
     </div>
   );
