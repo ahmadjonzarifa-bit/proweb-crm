@@ -287,6 +287,14 @@ a.list-row:hover { background: #F8FAFE; }
 .balance-box.debt .value { color: var(--danger); }
 .balance-box.ok .value { color: var(--success); }
 
+.parent { padding: var(--s4) var(--s5); border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--s4); }
+.parent:last-child { border-bottom: 0; }
+.parent-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s3); }
+.copy-row { display: flex; gap: var(--s2); }
+.copy-row .input { min-width: 0; text-overflow: ellipsis; background: var(--surface-2); }
+.copy-row .btn { flex: none; min-width: 142px; }
+@media (max-width: 480px) { .copy-row { flex-direction: column; } }
+
 /* ---------- Schedule ---------- */
 .week { display: grid; grid-template-columns: 52px repeat(7, minmax(110px, 1fr)); min-width: 860px; }
 .week-head { position: sticky; top: 0; background: var(--surface); z-index: 2; padding: var(--s2); border-bottom: 1px solid var(--border); text-align: center; font-weight: 600; }

@@ -97,3 +97,28 @@ test('TEST-TG-03 admin connects the webhook with only the bot token configured; 
     for (const [k, v] of Object.entries(saved)) v === undefined ? delete process.env[k] : (process.env[k] = v);
   }
 });
+
+test('TEST-TG-04 invite: deep link and message carry a working one-time code; hidden after linking; staff only', async () => {
+  const { createApp } = await import('../server/app.ts');
+  const f = await fixture();
+  process.env.TELEGRAM_BOT_USERNAME = 'proweb_test_bot';
+  const srv = createApp(f.db).listen(0);
+  const base = `http://127.0.0.1:${(srv.address() as any).port}/api`;
+  const H = { 'content-type': 'application/json', 'x-requested-with': 'crm' };
+  const login = async (email: string) => (await fetch(`${base}/auth/login`, { method: 'POST', headers: H, body: JSON.stringify({ email, password: 'test-password-1' }) })).headers.get('set-cookie')!.split(';')[0];
+  try {
+    const cookie = await login('manager@t.uz');
+    const list = async (): Promise<any[]> => (await fetch(`${base}/students/${f.studentA}/parents`, { headers: { cookie } })).json() as any;
+    const { id }: any = await (await fetch(`${base}/students/${f.studentA}/parents`, { method: 'POST', headers: { ...H, cookie }, body: JSON.stringify({ full_name: 'Мама' }) })).json();
+    assert.equal((await list())[0].invite, null);
+    await fetch(`${base}/parents/${id}/link-code`, { method: 'POST', headers: { ...H, cookie }, body: '{}' });
+    const { invite } = (await list())[0];
+    assert.equal(invite.link, `https://t.me/proweb_test_bot?start=${invite.code}`);
+    assert.equal(invite.message, `/start ${invite.code}`);
+    assert.match(await handleMessage(f.db, '900', invite.message), /Алиев Азиз/);
+    const after = (await list())[0];
+    assert.equal(after.linked, 1);
+    assert.equal(after.invite, null, 'a used code is no longer shown');
+    assert.equal((await fetch(`${base}/students/${f.studentA}/parents`, { headers: { cookie: await login('teacher@t.uz') } })).status, 403);
+  } finally { srv.close(); delete process.env.TELEGRAM_BOT_USERNAME; }
+});

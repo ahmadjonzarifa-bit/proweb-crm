@@ -178,7 +178,7 @@ tests/                # node:test
 | `POST /api/public/consult` | public, rate limit | `{question, history?}` → `{answer, sources:[{doc_id,title,excerpt}], found}` |
 | `POST /api/public/leads` | public, rate limit | публичная заявка (M2-FR-06) |
 | `GET /api/public/courses` | public | активные курсы (для формы) |
-| `GET/POST /api/students/:id/parents`, `POST /api/parents/:id/link-code` | students.contacts | M8 |
+| `GET/POST /api/students/:id/parents`, `POST /api/parents/:id/link-code` | parents.manage | M8; действующее приглашение: `invite {code, link, message, bot, expires_at}` |
 | `GET /api/telegram/status`, `POST /api/telegram/connect` | users.manage | состояние бота и регистрация webhook (кнопка в Настройках) |
 | `GET /api/audit` | audit.read | журнал |
 | `GET /api/health` | public | `{ok:true}` |
@@ -256,6 +256,7 @@ tests/                # node:test
 | TEST-TG-01 | `telegram.test.ts` | привязка родителя одноразовым кодом, доступ только к своему ребёнку |
 | TEST-TG-02 | `telegram.test.ts` | webhook: неверный секрет → 401; верный → ответ через Bot API; отметка «не был» → уведомление родителю сразу |
 | TEST-TG-03 | `telegram.test.ts` | подключение webhook только админом, достаточно одного токена бота |
+| TEST-TG-04 | `telegram.test.ts` | приглашение родителя: ссылка и сообщение с рабочим одноразовым кодом, после привязки скрыто, преподавателю 403 |
 | Smoke | `scripts/smoke.mjs <url>` | после деплоя: `/api/health`, вход каждой демо-ролью, `/api/auth/me`, публичный консультант |
 
 Тест считается пройденным только по фактическому выводу `npm test`.

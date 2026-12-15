@@ -4,7 +4,7 @@ import { all, get, run, nowIso, audit, normPhone, now, type DB } from '../db.ts'
 import { h, str, int, dateStr, idParam, notFound, badRequest } from '../http.ts';
 import { requireAuth, requirePerm } from '../auth.ts';
 import { can, studentScope, assertStudentVisible, assertFinanceVisible } from '../rbac.ts';
-import { botUsername } from '../telegram/bot.ts';
+import { botUsername, parentInvite } from '../telegram/bot.ts';
 import { allBalances, balanceOf, ledger } from '../services/billing.ts';
 
 export function studentRoutes(db: DB) {
@@ -94,9 +94,12 @@ export function studentRoutes(db: DB) {
   }));
 
   // ---- parents & Telegram link codes (M8) ----
-  r.get('/students/:id/parents', requirePerm('parents.manage'), h(async (req) =>
-    (await all(db, 'SELECT id, full_name, phone, linked_at, link_code, link_code_expires_at, telegram_chat_id IS NOT NULL AS linked FROM parents WHERE student_id = ?', idParam(req.params.id)))
-      .map(({ telegram_chat_id, ...p }: any) => p)));
+  r.get('/students/:id/parents', requirePerm('parents.manage'), h(async (req) => {
+    const rows = await all<any>(db, 'SELECT id, full_name, phone, linked_at, link_code, link_code_expires_at, telegram_chat_id IS NOT NULL AS linked FROM parents WHERE student_id = ?', idParam(req.params.id));
+    const active = (p: any) => p.link_code && p.link_code_expires_at > nowIso();
+    const bot = rows.some(active) ? await botUsername() : null;
+    return rows.map(({ link_code, link_code_expires_at, ...p }) => ({ ...p, invite: active({ link_code, link_code_expires_at }) ? parentInvite(link_code, link_code_expires_at, bot) : null }));
+  }));
   r.post('/students/:id/parents', requirePerm('parents.manage'), h(async (req) => {
     const sid = idParam(req.params.id);
     if (!await get(db, 'SELECT id FROM students WHERE id = ?', sid)) throw notFound('Студент не найден');
@@ -111,7 +114,7 @@ export function studentRoutes(db: DB) {
     const exp = new Date(now().getTime() + 72 * 3600_000).toISOString();
     await run(db, 'UPDATE parents SET link_code = ?, link_code_expires_at = ? WHERE id = ?', code, exp, id);
     await audit(db, req.user!.id, 'parent.link_code', 'parents', id);
-    return { code, expires_at: exp, bot: process.env.TELEGRAM_BOT_USERNAME || await botUsername() };
+    return parentInvite(code, exp, await botUsername());
   }));
 
   return r;

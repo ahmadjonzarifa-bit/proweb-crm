@@ -78,9 +78,15 @@ export function publicUrl(): string | null {
 
 let cachedName: string | null = null;
 export async function botUsername(): Promise<string | null> {
+  if (process.env.TELEGRAM_BOT_USERNAME) return process.env.TELEGRAM_BOT_USERNAME.replace(/^@/, '');
   if (!telegramEnabled()) return null;
   cachedName ??= await tgApi('getMe', {}).then((m) => m.username as string).catch(() => null);
   return cachedName;
+}
+
+/** What staff sends to a parent: a deep link (Telegram fills in the code itself) and the equivalent message for the bot. */
+export function parentInvite(code: string, expiresAt: string, bot: string | null) {
+  return { code, expires_at: expiresAt, bot, link: bot ? `https://t.me/${bot}?start=${code}` : null, message: `/start ${code}` };
 }
 
 export async function botStatus() {

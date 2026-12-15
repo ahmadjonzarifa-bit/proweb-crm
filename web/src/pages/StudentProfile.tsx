@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Wallet, UserPlus, Ban, LogOut as LeaveIcon, Send, Plus } from 'lucide-react';
+import { Wallet, UserPlus, Ban, LogOut as LeaveIcon, Send, Plus, Copy, Check } from 'lucide-react';
 import { useApi } from '../hooks.ts';
 import { post } from '../api.ts';
 import { useAuth } from '../auth.tsx';
@@ -223,30 +223,63 @@ function AttendanceTab({ id }: { id: number }) {
   );
 }
 
+function CopyRow({ label, value }: { label: string; value: string }) {
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  async function copy() {
+    let ok = await navigator.clipboard?.writeText(value).then(() => true, () => false);
+    if (!ok) { input.current?.select(); ok = document.execCommand('copy'); } // in-app browsers often block the Clipboard API
+    if (!ok) { toast('Не удалось скопировать. Выделите текст и скопируйте вручную.', 'error'); return; }
+    setCopied(true); setTimeout(() => setCopied(false), 2000);
+  }
+  return (
+    <Field label={label}>{(fid) => (
+      <div className="copy-row">
+        <input ref={input} className="input" id={fid} readOnly value={value} onFocus={(e) => e.target.select()} />
+        <Button type="button" icon={copied ? <Check /> : <Copy />} onClick={copy} aria-live="polite">{copied ? 'Скопировано' : 'Скопировать'}</Button>
+      </div>
+    )}</Field>
+  );
+}
+
+/** Deep link + equivalent bot message for one parent (M8-FR-02). */
+function Invite({ invite }: { invite: { link: string | null; message: string; bot: string | null; expires_at: string } }) {
+  return (
+    <div className="stack-sm">
+      {invite.link ? <CopyRow label="Ссылка для родителя" value={invite.link} /> : <Alert tone="warning">Telegram-бот ещё не подключён, поэтому ссылки нет.</Alert>}
+      <CopyRow label={invite.bot ? `Или сообщение боту @${invite.bot}` : 'Сообщение для бота'} value={invite.message} />
+      <p className="muted small">Код сработает один раз, до {dateTime(invite.expires_at)}.</p>
+    </div>
+  );
+}
+
 function ParentsTab({ id }: { id: number }) {
   const toast = useToast();
   const { data, error, loading, reload } = useApi<any[]>(`/students/${id}/parents`);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
-  const [code, setCode] = useState<any>(null);
   async function add(e: FormEvent) {
     e.preventDefault();
     try { await post(`/students/${id}/parents`, { full_name: name, phone }); setName(''); setPhone(''); reload(); } catch (x: any) { toast(x.message, 'error'); }
   }
   async function gen(pid: number) {
-    try { setCode(await post(`/parents/${pid}/link-code`)); reload(); } catch (x: any) { toast(x.message, 'error'); }
+    try { await post(`/parents/${pid}/link-code`); reload(); } catch (x: any) { toast(x.message, 'error'); }
   }
   if (error) return <ErrorState error={error} onRetry={reload} />;
   return (
     <div className="grid-main">
       <Card title="Родители" flush>
         {loading && !data ? <Skeleton rows={2} /> : data!.length ? data!.map((p) => (
-          <div key={p.id} className="list-row">
-            <div style={{ flex: 1 }}><b>{p.full_name}</b><div className="muted small">{p.phone || 'телефон не указан'}</div></div>
-            {p.linked ? <Badge tone="success">Telegram подключён {date(p.linked_at)}</Badge> : <Button size="sm" icon={<Send />} onClick={() => gen(p.id)}>Код для Telegram</Button>}
+          <div key={p.id} className="parent">
+            <div className="parent-head">
+              <div style={{ flex: 1 }}><b>{p.full_name}</b><div className="muted small">{p.phone || 'телефон не указан'}</div></div>
+              {p.linked ? <Badge tone="success">Telegram подключён {date(p.linked_at)}</Badge> : null}
+              {(!p.linked || p.invite) && <Button size="sm" variant={p.invite ? 'ghost' : 'secondary'} icon={<Send />} onClick={() => gen(p.id)}>{p.invite ? 'Выдать новую ссылку' : 'Пригласить в Telegram'}</Button>}
+            </div>
+            {p.invite && <Invite invite={p.invite} />}
           </div>
         )) : <EmptyState title="Родители не добавлены" />}
-        {code && <div style={{ padding: 16 }}><Alert tone="success">Код привязки: <b className="num" style={{ fontSize: 16 }}>{code.code}</b>. Родитель отправляет боту{code.bot ? ` @${code.bot}` : ''} команду <b>/start {code.code}</b>. Код действует до {dateTime(code.expires_at)}.</Alert></div>}
       </Card>
       <Card title="Добавить родителя">
         <form className="stack-sm" onSubmit={add}>
