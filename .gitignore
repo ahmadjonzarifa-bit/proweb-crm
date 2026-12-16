@@ -14,3 +14,6 @@ data/
 
 .vercel
 .env*
+
+# video working files
+video-out/
