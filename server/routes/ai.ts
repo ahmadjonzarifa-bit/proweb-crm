@@ -29,10 +29,12 @@ export function aiRoutes(db: DB) {
   const r = Router();
 
   // ---- M6 assistant ----
+  const assistantLimiter = rateLimiter(db, 'assistant', 40, 5 * 60_000);
   r.get('/assistant/info', requirePerm('assistant.use'), h(async (req) => ({ mode: geminiEnabled() ? 'gemini' : aiEnabled() ? 'claude' : 'offline', tools: toolsFor(req.user!).map((t) => ({ name: t.name, label: t.label })) })));
   r.post('/assistant', requirePerm('assistant.use'), h(async (req) => {
     const messages = Array.isArray(req.body?.messages) ? req.body.messages : null;
     if (!messages?.length) throw badRequest('Передайте messages');
+    await assistantLimiter.take(String(req.user!.id));
     return ask(db, req.user!, messages);
   }));
 
@@ -95,7 +97,7 @@ export function aiRoutes(db: DB) {
   r.post('/telegram/webhook', h(async (req, res) => {
     const secret = webhookSecret();
     const got = String(req.headers['x-telegram-bot-api-secret-token'] || '');
-    const ok = telegramEnabled() && secret.length >= 16 && got.length === secret.length && timingSafeEqual(Buffer.from(got), Buffer.from(secret));
+    const ok = telegramEnabled() && secret.length >= 16 && Buffer.byteLength(got) === Buffer.byteLength(secret) && timingSafeEqual(Buffer.from(got), Buffer.from(secret));
     if (!ok) { res.status(401); return { error: { code: 'unauthorized', message: 'Invalid webhook secret' } }; }
     await processUpdate(db, req.body);
     return { ok: true };
@@ -113,17 +115,16 @@ export function aiRoutes(db: DB) {
   }));
 
   // ---- Public (no auth) ----
-  const consultLimiter = rateLimiter(20, 5 * 60_000);
-  const leadLimiter = rateLimiter(5, 60 * 60_000);
+  const consultLimiter = rateLimiter(db, 'consult', 20, 5 * 60_000);
+  const leadLimiter = rateLimiter(db, 'lead', 5, 60 * 60_000);
   r.get('/public/courses', h(async () => await all(db, 'SELECT id, name FROM courses WHERE is_active = 1 ORDER BY name')));
   r.post('/public/consult', h(async (req) => {
-    const key = `consult|${req.ip}`;
-    consultLimiter.check(key); consultLimiter.hit(key);
-    return await consult(db, str(req.body, 'question', { required: true, max: 1000 })!, req.ip);
+    const question = str(req.body, 'question', { required: true, max: 1000 })!;
+    await consultLimiter.take(String(req.ip));
+    return await consult(db, question, req.ip);
   }));
   r.post('/public/leads', h(async (req) => {
-    const key = `lead|${req.ip}`;
-    leadLimiter.check(key); leadLimiter.hit(key);
+    await leadLimiter.take(String(req.ip));
     if (req.body?.website) return { ok: true }; // honeypot
     await createLead(db, {
       full_name: str(req.body, 'full_name', { required: true, max: 120 })!, phone: str(req.body, 'phone', { required: true, max: 30 })!,

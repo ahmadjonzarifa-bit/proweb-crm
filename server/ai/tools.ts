@@ -3,6 +3,7 @@
  * re-checks permissions and "own" scope from the authenticated user (BR-060). Never trust IDs from the model.
  */
 import { all, get, today, addDays, type DB } from '../db.ts';
+import { isDate } from '../http.ts';
 import { can, groupScope, studentScope, type AuthUser, type Role } from '../rbac.ts';
 import { listDebtors, balanceOf, ledger, paymentsSummary } from '../services/billing.ts';
 import { expandSchedule, formatDays } from '../services/schedule.ts';
@@ -20,10 +21,9 @@ export interface ToolDef {
 
 export class ToolDenied extends Error {}
 
-const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 const range = (input: any, defDays: number) => {
-  const to = dateRe.test(input?.to) ? input.to : today();
-  const from = dateRe.test(input?.from) ? input.from : addDays(to, -defDays + 1);
+  const to = isDate(input?.to) ? input.to : today();
+  const from = isDate(input?.from) ? input.from : addDays(to, -defDays + 1);
   return { from, to };
 };
 const norm = (s: string) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s\-_]+/g, '');
@@ -72,15 +72,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'group_roster', label: 'Состав группы', roles: ['admin', 'manager', 'teacher'],
-    description: 'Студенты, активно зачисленные в группу. Телефоны возвращаются только администратору и менеджеру.',
+    description: 'Студенты, активно зачисленные в группу. Телефонов в ответе нет: они есть только в самой CRM, в профиле студента.',
     input_schema: { type: 'object', properties: { group: { type: 'string', description: 'Название группы, например AI-1' } }, required: ['group'], additionalProperties: false },
     async run(db, user, input) {
       const r = await resolveGroup(db, user, input?.group);
       if (!('group' in r) || !r.group) return r;
-      const rows = await all<any>(db, `SELECT s.full_name, s.phone, e.joined_at FROM enrollments e JOIN students s ON s.id = e.student_id
+      const rows = await all<any>(db, `SELECT s.full_name, e.joined_at FROM enrollments e JOIN students s ON s.id = e.student_id
         WHERE e.group_id = ? AND e.status = 'active' ORDER BY s.full_name`, r.group.id);
-      const contacts = can(user, 'students.contacts');
-      return { group: r.group.name, count: rows.length, students: rows.map((s) => (contacts ? s : { full_name: s.full_name, joined_at: s.joined_at })) };
+      return { group: r.group.name, count: rows.length, students: rows };
     },
   },
   {
@@ -88,8 +87,8 @@ export const TOOLS: ToolDef[] = [
     description: 'Занятия по датам в диапазоне (по умолчанию — сегодня и 6 дней вперёд). Можно ограничить одной группой.',
     input_schema: { type: 'object', properties: { from: { type: 'string', description: 'ГГГГ-ММ-ДД' }, to: { type: 'string', description: 'ГГГГ-ММ-ДД' }, group: { type: 'string' } }, additionalProperties: false },
     async run(db, user, input) {
-      const from = dateRe.test(input?.from) ? input.from : today();
-      const to = dateRe.test(input?.to) ? input.to : addDays(from, 6);
+      const from = isDate(input?.from) ? input.from : today();
+      const to = isDate(input?.to) ? input.to : addDays(from, 6);
       let groupId: number | null = null;
       if (input?.group) { const r = await resolveGroup(db, user, input.group); if (!('group' in r) || !r.group) return r; groupId = r.group.id; }
       const lessons = await expandSchedule(db, from, addDays(from, 31) < to ? addDays(from, 31) : to, { groupIds: await groupScope(db, user), groupId });
@@ -113,7 +112,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'debtors', label: 'Должники', roles: ['admin', 'manager'],
-    description: 'Студенты с задолженностью (баланс = начисления − платежи > 0), с суммой долга. Можно ограничить группой. Используй для вопросов «кто не заплатил», «кто должен».',
+    description: 'Студенты с задолженностью (баланс = начисления − платежи > 0), с суммой долга. Телефонов в ответе нет: они в CRM, раздел «Финансы» → «Должники». Можно ограничить группой. Используй для вопросов «кто не заплатил», «кто должен».',
     input_schema: { type: 'object', properties: { group: { type: 'string', description: 'Название группы (необязательно)' } }, additionalProperties: false },
     async run(db, user, input) {
       fin(user);
@@ -121,7 +120,7 @@ export const TOOLS: ToolDef[] = [
       if (input?.group) { const r = await resolveGroup(db, user, input.group); if (!('group' in r) || !r.group) return r; groupId = r.group.id; groupName = r.group.name; }
       const rows = await listDebtors(db, { groupId });
       return { as_of: today(), group: groupName, count: rows.length, total_debt: rows.reduce((s, r) => s + r.debt, 0),
-        debtors: rows.map(({ full_name, debt, groups, phone }) => ({ full_name, debt, groups, phone })) };
+        debtors: rows.map(({ full_name, debt, groups }) => ({ full_name, debt, groups })) };
     },
   },
   {
@@ -143,8 +142,8 @@ export const TOOLS: ToolDef[] = [
     input_schema: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, additionalProperties: false },
     async run(db, user, input) {
       fin(user);
-      const to = dateRe.test(input?.to) ? input.to : today();
-      const from = dateRe.test(input?.from) ? input.from : today().slice(0, 7) + '-01';
+      const to = isDate(input?.to) ? input.to : today();
+      const from = isDate(input?.from) ? input.from : today().slice(0, 7) + '-01';
       return await paymentsSummary(db, from, to);
     },
   },
@@ -155,20 +154,19 @@ export const TOOLS: ToolDef[] = [
     async run(db, user, input) {
       if (!can(user, 'leads.read')) throw new ToolDenied('Лиды недоступны для вашей роли');
       const { from, to } = range(input, 30);
-      return { from, to, ...funnel(db, from, to) };
+      return { from, to, ...(await funnel(db, from, to)) };
     },
   },
   {
     name: 'search_students', label: 'Поиск студентов', roles: ['admin', 'manager', 'teacher'],
-    description: 'Поиск студентов по ФИО в пределах прав. Преподаватель видит только студентов своих групп и только ФИО.',
+    description: 'Поиск студентов по ФИО в пределах прав. Преподаватель видит только студентов своих групп. Телефонов в ответе нет.',
     input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
     async run(db, user, input) {
       const scope = await studentScope(db, user);
-      let rows = await all<any>(db, `SELECT s.id, s.full_name, s.phone, (SELECT GROUP_CONCAT(g.name, ', ') FROM enrollments e JOIN groups g ON g.id = e.group_id WHERE e.student_id = s.id AND e.status='active') AS groups
+      let rows = await all<any>(db, `SELECT s.id, s.full_name, (SELECT GROUP_CONCAT(g.name, ', ') FROM enrollments e JOIN groups g ON g.id = e.group_id WHERE e.student_id = s.id AND e.status='active') AS groups
         FROM students s WHERE lower(s.full_name) LIKE ? ORDER BY s.full_name LIMIT 20`, `%${String(input?.query || '').toLowerCase()}%`);
       if (scope) rows = rows.filter((r) => scope.includes(r.id));
-      const contacts = can(user, 'students.contacts');
-      return { students: rows.map(({ id, phone, ...r }) => (contacts ? { ...r, phone } : r)) };
+      return { students: rows.map(({ id, ...r }) => r) };
     },
   },
 ];

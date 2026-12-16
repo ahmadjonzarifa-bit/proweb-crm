@@ -205,6 +205,29 @@
 
 ---
 
+## 14. Аудит безопасности и исправления
+
+- **Дата:** 2026-12-16 · **Агент:** Claude Code (Claude Opus 5.5)
+- **Промпты (дословно):**
+  > Run a security audit on this codebase. Don't change anything yet. 1. Scan for hardcoded secrets, API keys, and credentials. 2. Check dependencies for known vulnerabilities. 3. Look for unsafe input handling, SQL injection risks, and missing auth checks. 4. Flag overly permissive file permissions or exposed endpoints. 5. Summarize findings in a table: issue, severity, file, and line. 6. Wait for my approval before proposing fixes.
+
+  > Да, подготовь
+
+  > Весь план
+- **Как шла работа:** аудит без правок → таблица из 14 находок (0 высоких, 5 средних, 9 низких) → план → разрешение → PRD и SPEC → код → тесты.
+- **Чисто:** секретов нет в коде и истории Git, `npm audit` — 0, SQL-инъекций и открытых закрытых разделов не найдено.
+- **Исправлено:**
+  - расписание принимало несуществующую дату и обходило лимит в 62 дня;
+  - студент видел заметки сотрудников о себе;
+  - лимиты хранились в памяти каждого экземпляра; теперь они в общей базе, добавлены лимиты по IP, на смену пароля и на ассистента;
+  - после выхода cookie продолжала действовать; токены MCP были бессрочными;
+  - неверные параметры адреса давали 500; по времени ответа был виден существующий e-mail;
+  - телефоны больше не уходят во внешнюю модель; предел суммы, журнал неудачных входов, `.dockerignore`, сид без пароля.
+- **Найдено попутно:** инструмент воронки возвращал ассистенту только даты (пропущен `await`), поэтому вопрос «Как идёт воронка лидов?» оставался без чисел.
+- **Проверка:** 13 новых тестов в `tests/security.test.ts`, всего `npm test` 76/76.
+
+---
+
 ## Шаблон следующих записей
 
 ```markdown

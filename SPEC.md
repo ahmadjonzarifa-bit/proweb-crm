@@ -76,7 +76,7 @@ tests/                # node:test
 | Таблица | Ключевые поля | Ограничения / индексы |
 |---|---|---|
 | `users` | id, email, password_hash, role, full_name, phone, is_active, created_at | `email` UNIQUE; `role IN (admin,manager,teacher,student)` |
-| `api_tokens` | id, user_id, name, token_hash, last_used_at, revoked_at | `token_hash` UNIQUE (M8 MCP) |
+| `api_tokens` | id, user_id, name, token_hash, last_used_at, revoked_at, expires_at | `token_hash` UNIQUE (M8 MCP) |
 | `courses` | id, name, description, monthly_price, duration_months, is_active | `name` UNIQUE; price ≥ 0 |
 | `classrooms` | id, name, capacity | `name` UNIQUE |
 | `groups` | id, name, course_id, teacher_id, classroom_id, days (`"1,3,5"`, ISO 1=Пн), start_time, end_time, start_date, end_date, capacity, status | `name` UNIQUE; CHECK `end_time > start_time`; status IN (active, finished) |
@@ -94,6 +94,8 @@ tests/                # node:test
 | `notifications` | id, parent_id, text, status, created_at, sent_at | M8 очередь Telegram |
 | `ai_logs` | id, user_id, channel (assistant/consultant), question, tools, denied, mode (claude/offline), created_at | вопрос обрезается до 500 символов |
 | `audit_logs` | id, user_id, action, entity, entity_id, details (JSON), created_at | INDEX created_at |
+| `rate_hits` | id, key (SHA-256), at (мс) | INDEX (key, at); устаревшие строки удаляются |
+| `revoked_sessions` | sid (nonce сессии), expires_at (мс) | `sid` PRIMARY KEY; строка нужна 12 ч — дольше cookie не живёт |
 
 **Защита от дублей при конвертации:** транзакция `BEGIN IMMEDIATE`; внутри повторно читается лид, если `student_id IS NOT NULL` или `stage='paid'` → 409; UNIQUE на `leads.student_id` — вторая линия защиты.
 
@@ -120,13 +122,15 @@ tests/                # node:test
 - **Пароли:** `crypto.scrypt` (N=16384, соль 16 байт), сравнение `timingSafeEqual`.
 - **Сессии:** stateless-cookie `sid` = `v1.<userId>.<exp>.<nonce>.<HMAC-SHA256>` (`HttpOnly`, `SameSite=Lax`, `Secure` в production, срок 12 ч, скользящее продление). Ключ — `SESSION_SECRET`; HMAC покрывает и `users.pw_version` (увеличивается при смене пароля), поэтому смена пароля аннулирует все прежние сессии. Именно версия, а не солёный хэш пароля: так cookie валидна во всех бессерверных экземплярах, каждый из которых создаёт демо-БД сам, а деактивированный пользователь отклоняется при каждом запросе. Выбрано вместо таблицы сессий, чтобы вход работал на нескольких бессерверных экземплярах (Vercel).
 - **CSRF:** все мутирующие запросы `/api/*` требуют заголовок `X-Requested-With: crm` (браузер не отправит его кросс-доменно без CORS preflight; CORS не включён).
-- **Rate limit:** вход — 10 неудачных попыток / 15 мин на IP+e-mail → `429`; публичный консультант — 20 запросов / 5 мин на IP; публичная заявка — 5 / час на IP.
-- **API-токены (M8):** `Authorization: Bearer pwc_<hex>`, хранится SHA-256, отзываемые; разрешены только на `GET /api/tools*`.
+- **Выход:** nonce сессии сохраняется при продлении; `POST /auth/logout` записывает его в `revoked_sessions`, после чего скопированная cookie не действует. Другие сессии того же пользователя (демо-аккаунты общие) продолжают работать.
+- **Rate limit:** счётчики в БД (`rate_hits`), поэтому общие для всех экземпляров; ключ хранится как SHA-256. Вход — 10 неудачных попыток / 15 мин на IP+e-mail и 50 / 15 мин на IP (удачные не считаются); смена пароля — 10 неверных / 15 мин на пользователя; AI-ассистент — 40 вопросов / 5 мин на пользователя; публичный консультант — 20 / 5 мин на IP; публичная заявка — 5 / час на IP. Ответ — `429`.
+- **Вход не раскрывает e-mail:** для неизвестного адреса выполняется такой же расчёт scrypt, ответ и время одинаковы.
+- **API-токены (M8):** `Authorization: Bearer pwc_<hex>`, хранится SHA-256, срок 90 дней, отзываемые; смена пароля отзывает все токены пользователя; разрешены только на `/api/tools*`.
 - **Авторизация:** `requireRole(...roles)` на роуте + функции scope в `rbac.ts`:
   - `teacherGroupIds(user)`, `studentIdOf(user)`, `canSeeStudent(user, id)`, `canSeeGroup(user, id)`;
   - чужая запись → `404 not_found` (не 403), запрещённый раздел → `403 forbidden`.
 - **Матрица** (`rbac.ts`, `PERMISSIONS`): ключи `leads.read`, `leads.write`, `students.read`, `students.write`, `students.contacts`, `groups.write`, `enroll`, `attendance.mark`, `attendance.override`, `finance.read`, `finance.write`, `finance.void`, `kb.manage`, `users.manage`, `audit.read`, `assistant.use`, `dashboard.full`, `dashboard.sales` → массив ролей (повторяет PRD 3.3).
-- **Демо-пользователи:** создаются сидом; пароль берётся из `DEMO_PASSWORD` (env). Если переменная не задана, генерируется случайный и печатается в лог один раз.
+- **Демо-пользователи:** создаются сидом; пароль берётся из `DEMO_PASSWORD` (env). Если переменная не задана, локально генерируется случайный и печатается в лог один раз; в production без `DEMO_PASSWORD` демо-аккаунты не создаются.
 
 ## 6. API Specification
 
@@ -229,11 +233,12 @@ tests/                # node:test
 
 - Секреты только в env: `ANTHROPIC_API_KEY`, `SESSION_SECRET` (не используется для подписи — зарезервирован), `DEMO_PASSWORD`, `TELEGRAM_BOT_TOKEN`; `.env` в `.gitignore`; `.env.example` без значений.
 - Заголовки безопасности: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, базовый CSP; `x-powered-by` отключён.
-- Ошибки 500 логируются на сервере, клиенту — только `internal`.
+- Ошибки 500 логируются на сервере, клиенту — только `internal`. Параметры адреса проверяются так же, как тело: повтор параметра, несуществующая дата, битая cookie → `400`/`401`, не `500`.
 - Все SQL — параметризованные `prepare(...).run(?)`.
 - Подмена ID → проверки scope в сервисах (`404`).
 - Файлы БЗ — только текст, лимиты размера; документ — данные.
-- Журнал аудита для BR-070.
+- Журнал аудита для BR-070, а также неудачные входы (e-mail записывается, только если он известен), отзыв токенов, удаление курсов и аудиторий.
+- **Персональные данные и внешний AI:** в модель уходят вопрос и ответы инструментов (ФИО, суммы, посещаемость). Телефоны инструменты не возвращают никому. На бесплатном тарифе Gemini API Google может использовать запросы для улучшения продуктов, поэтому с настоящими данными нужен платный тариф; демо-данные вымышлены.
 - Демо-данные вымышлены.
 
 ## 9. Testing Strategy
@@ -258,6 +263,8 @@ tests/                # node:test
 | TEST-TG-02 | `telegram.test.ts` | webhook: неверный секрет → 401; верный → ответ через Bot API; отметка «не был» → уведомление родителю сразу |
 | TEST-TG-03 | `telegram.test.ts` | подключение webhook только админом, достаточно одного токена бота |
 | TEST-TG-04 | `telegram.test.ts` | приглашение родителя: ссылка и сообщение с рабочим одноразовым кодом, после привязки скрыто, преподавателю 403 |
+| TEST-SEC-01..10 | `security.test.ts` | даты и параметры адреса, заметки, лимиты, выход, токены, журнал, телефоны в AI, предел сумм, сид без пароля |
+| TEST-AI-11 | `security.test.ts` | инструмент воронки возвращает те же числа, что дашборд |
 | Smoke | `scripts/smoke.mjs <url>` | после деплоя: `/api/health`, вход каждой демо-ролью, `/api/auth/me`, публичный консультант |
 
 Тест считается пройденным только по фактическому выводу `npm test`.
@@ -269,7 +276,7 @@ tests/                # node:test
 | `PORT` | нет (3000) | порт |
 | `NODE_ENV` | prod: `production` | Secure cookie, статика |
 | `DATABASE_PATH` | нет (`./data/crm.db`) | файл SQLite |
-| `DEMO_PASSWORD` | рекомендуется | пароль демо-аккаунтов |
+| `DEMO_PASSWORD` | prod: да для демо | пароль демо-аккаунтов; без него в production они не создаются |
 | `SESSION_SECRET` | prod: да (≥ 32 символа) | ключ подписи cookie сессии |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | prod (Vercel): да | постоянная общая БД; создаются интеграцией Turso в Vercel |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | рекомендуется | основной AI-провайдер (ключ передаётся только в заголовке `x-goog-api-key`) |

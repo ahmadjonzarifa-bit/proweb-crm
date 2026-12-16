@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { all, get, run, nowIso, audit, type DB } from '../db.ts';
-import { h, str, int, oneOf, idParam, notFound } from '../http.ts';
+import { h, str, int, oneOf, idParam, notFound, MAX_AMOUNT } from '../http.ts';
 import { requirePerm } from '../auth.ts';
 import { createLead, changeStage, addNote, convertLead, findDuplicateStudents, STAGES, ALLOWED, CONVERTIBLE, validatePhone, type Stage } from '../services/leads.ts';
 import { METHODS } from '../services/billing.ts';
@@ -15,12 +15,12 @@ export function leadRoutes(db: DB) {
 
   r.get('/leads', h(async (req) => {
     const where: string[] = [], params: unknown[] = [];
-    const q = req.query as Record<string, string>;
-    if (q.stage) { where.push('l.stage = ?'); params.push(q.stage); }
-    if (q.course_id) { where.push('l.course_id = ?'); params.push(Number(q.course_id)); }
-    if (q.manager_id) { where.push('l.manager_id = ?'); params.push(Number(q.manager_id)); }
-    if (q.source) { where.push('l.source = ?'); params.push(q.source); }
-    if (q.q) { where.push('(lower(l.full_name) LIKE ? OR l.phone_norm LIKE ?)'); params.push(`%${q.q.toLowerCase()}%`, `%${q.q.replace(/\D/g, '') || '~'}%`); }
+    const stage = str(req.query, 'stage'), course = int(req.query, 'course_id'), manager = int(req.query, 'manager_id'), source = str(req.query, 'source'), q = str(req.query, 'q');
+    if (stage) { where.push('l.stage = ?'); params.push(stage); }
+    if (course) { where.push('l.course_id = ?'); params.push(course); }
+    if (manager) { where.push('l.manager_id = ?'); params.push(manager); }
+    if (source) { where.push('l.source = ?'); params.push(source); }
+    if (q) { where.push('(lower(l.full_name) LIKE ? OR l.phone_norm LIKE ?)'); params.push(`%${q.toLowerCase()}%`, `%${q.replace(/\D/g, '') || '~'}%`); }
     return await all(db, `${LEAD_SQL} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY l.updated_at DESC LIMIT 500`, ...params);
   }));
 
@@ -74,7 +74,7 @@ export function leadRoutes(db: DB) {
 
   r.post('/leads/:id/convert', requirePerm('leads.write'), requirePerm('enroll'), requirePerm('finance.write'), h(async (req) => {
     return await convertLead(db, idParam(req.params.id), {
-      group_id: int(req.body, 'group_id', { required: true })!, amount: int(req.body, 'amount', { required: true, min: 1 })!,
+      group_id: int(req.body, 'group_id', { required: true })!, amount: int(req.body, 'amount', { required: true, min: 1, max: MAX_AMOUNT })!,
       method: oneOf(req.body, 'method', METHODS) || 'cash', existing_student_id: int(req.body, 'existing_student_id'),
       force_new: !!req.body.force_new, create_account: !!req.body.create_account,
       idempotency_key: str(req.body, 'idempotency_key', { max: 80 }) || randomUUID(),

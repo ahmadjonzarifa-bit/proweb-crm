@@ -47,6 +47,8 @@ export async function seedDemo(db: DB, opts: { password?: string; quiet?: boolea
   const t = today();
   let password = opts.password || process.env.DEMO_PASSWORD;
   if (!password) {
+    // in production the log is read by others: do not create accounts (an administrator among them) with a printed password
+    if (process.env.NODE_ENV === 'production') throw new Error('DEMO_PASSWORD is not set: demo accounts were not created');
     password = randomBytes(9).toString('base64url');
     console.log(`[seed] DEMO_PASSWORD not set. Generated demo password for all demo accounts: ${password}`);
   }

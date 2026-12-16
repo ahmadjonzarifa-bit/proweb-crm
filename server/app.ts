@@ -26,6 +26,7 @@ export function createApp(db: DB, opts: { serveStatic?: boolean } = {}) {
     next();
   });
   app.use('/api', express.json({ limit: '1.5mb' }));
+  app.use('/api', (req, _res, next) => { req.body ??= {}; next(); }); // no body → empty object: handlers answer 400, not 500
   app.get('/api/health', (_req, res) => { res.json({ ok: true }); });
   app.use('/api', authenticate(db), csrfGuard);
   app.use('/api', authRoutes(db), leadRoutes(db), studentRoutes(db), groupRoutes(db), financeRoutes(db), aiRoutes(db));

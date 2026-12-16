@@ -2,5 +2,13 @@ node_modules
 web/dist
 data
 .env
+.env.*
+!.env.example
+.demo-credentials.txt
+.vercel
 .git
+video-out
+*.db
+*.db-wal
+*.db-shm
 *.log

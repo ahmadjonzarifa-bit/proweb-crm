@@ -1,25 +1,31 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
-import { all, get, run, audit, nowIso, type DB } from '../db.ts';
+import { all, get, run, tx, audit, nowIso, now, type DB } from '../db.ts';
 import { h, str, oneOf, badRequest, conflict, notFound, idParam, HttpError } from '../http.ts';
-import { createSession, cookieOptions, COOKIE, verifyPassword, hashPassword, requireAuth, requirePerm, rateLimiter, sha256, loadUser } from '../auth.ts';
+import { createSession, cookieOptions, COOKIE, verifyLogin, verifyPassword, hashPassword, revokeSession, requireAuth, requirePerm, rateLimiter, sha256, loadUser } from '../auth.ts';
 import { permissionsOf, ROLES } from '../rbac.ts';
 
 export function authRoutes(db: DB) {
   const r = Router();
-  const loginLimiter = rateLimiter(10, 15 * 60_000);
+  const loginLimiter = rateLimiter(db, 'login', 10, 15 * 60_000);
+  const loginIpLimiter = rateLimiter(db, 'login-ip', 50, 15 * 60_000); // one password against many e-mails
+  const passwordLimiter = rateLimiter(db, 'password', 10, 15 * 60_000);
+  const TOKEN_DAYS = 90;
 
   r.post('/auth/login', h(async (req, res) => {
     const email = (str(req.body, 'email', { required: true, max: 200 }) || '').toLowerCase();
     const password = str(req.body, 'password', { required: true, max: 200 })!;
     const key = `${req.ip}|${email}`;
-    loginLimiter.check(key);
+    // attempts are counted up front and given back on success, so only failures use up the limit
+    const releaseIp = await loginIpLimiter.take(String(req.ip));
+    await loginLimiter.take(key).catch(async (e) => { await releaseIp(); throw e; });
     const u = await get(db, 'SELECT id, password_hash, is_active FROM users WHERE email = ?', email);
-    if (!u || !u.is_active || !verifyPassword(password, u.password_hash)) {
-      loginLimiter.hit(key);
+    if (!verifyLogin(password, u?.password_hash) || !u?.is_active) {
+      // the typed e-mail is logged only for a known account: people sometimes type a password there
+      await audit(db, null, 'auth.failed', 'users', u?.id ?? null, u ? { email } : {});
       throw new HttpError(401, 'invalid_credentials', 'Неверный e-mail или пароль');
     }
-    loginLimiter.reset(key);
+    await Promise.all([releaseIp(), loginLimiter.reset(key)]);
     const token = await createSession(db, u.id);
     res.cookie(COOKIE, token, cookieOptions());
     const user = (await loadUser(db, u.id))!;
@@ -27,6 +33,7 @@ export function authRoutes(db: DB) {
   }));
 
   r.post('/auth/logout', h(async (req, res) => {
+    if (req.sessionId) await revokeSession(db, req.sessionId);
     res.clearCookie(COOKIE, { path: '/' });
     return { ok: true };
   }));
@@ -36,10 +43,16 @@ export function authRoutes(db: DB) {
   r.post('/auth/password', requireAuth, h(async (req, res) => {
     const current = str(req.body, 'current', { required: true, max: 200 })!;
     const next = str(req.body, 'next', { required: true, min: 8, max: 200 })!;
+    const release = await passwordLimiter.take(String(req.user!.id));
     const u = (await get(db, 'SELECT password_hash FROM users WHERE id = ?', req.user!.id))!;
     if (!verifyPassword(current, u.password_hash)) throw badRequest('Текущий пароль неверен', { field: 'current' });
-    await run(db, 'UPDATE users SET password_hash = ?, pw_version = pw_version + 1 WHERE id = ?', hashPassword(next), req.user!.id);
-    await audit(db, req.user!.id, 'user.password', 'users', req.user!.id);
+    await release();
+    const hash = hashPassword(next);
+    await tx(db, async (db) => {
+      await run(db, 'UPDATE users SET password_hash = ?, pw_version = pw_version + 1 WHERE id = ?', hash, req.user!.id);
+      const tokens = await run(db, 'UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', nowIso(), req.user!.id);
+      await audit(db, req.user!.id, 'user.password', 'users', req.user!.id, { tokens_revoked: tokens.changes });
+    });
     res.cookie(COOKIE, await createSession(db, req.user!.id), cookieOptions()); // other sessions are invalidated by pw_version + 1
     return { ok: true };
   }));
@@ -86,17 +99,20 @@ export function authRoutes(db: DB) {
 
   // ---- personal API tokens (MCP) ----
   r.get('/me/tokens', requirePerm('tokens.manage'), h(async (req) =>
-    await all(db, 'SELECT id, name, created_at, last_used_at, revoked_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC', req.user!.id)));
+    await all(db, 'SELECT id, name, created_at, last_used_at, revoked_at, expires_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC', req.user!.id)));
   r.post('/me/tokens', requirePerm('tokens.manage'), h(async (req) => {
     const name = str(req.body, 'name', { required: true, max: 60 })!;
     const token = 'pwc_' + randomBytes(24).toString('hex');
-    const id = (await run(db, 'INSERT INTO api_tokens (user_id, name, token_hash, created_at) VALUES (?,?,?,?)', req.user!.id, name, sha256(token), nowIso())).id;
+    const id = (await run(db, 'INSERT INTO api_tokens (user_id, name, token_hash, created_at, expires_at) VALUES (?,?,?,?,?)', req.user!.id, name, sha256(token), nowIso(),
+      new Date(now().getTime() + TOKEN_DAYS * 86400_000).toISOString())).id;
     await audit(db, req.user!.id, 'token.create', 'api_tokens', id, { name });
     return { id, token };
   }));
   r.delete('/me/tokens/:id', requirePerm('tokens.manage'), h(async (req) => {
-    const res = await run(db, 'UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL', nowIso(), idParam(req.params.id), req.user!.id);
+    const id = idParam(req.params.id);
+    const res = await run(db, 'UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL', nowIso(), id, req.user!.id);
     if (!res.changes) throw notFound();
+    await audit(db, req.user!.id, 'token.revoke', 'api_tokens', id);
     return { ok: true };
   }));
 

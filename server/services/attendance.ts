@@ -1,5 +1,5 @@
 import { all, get, run, tx, audit, nowIso, today, daysBetween, weekday, type DB } from '../db.ts';
-import { badRequest, forbidden, rule } from '../http.ts';
+import { badRequest, forbidden, rule, isDate } from '../http.ts';
 import { assertGroupVisible, can, type AuthUser } from '../rbac.ts';
 import { parseDays } from './schedule.ts';
 
@@ -9,7 +9,7 @@ export type AttStatus = (typeof STATUSES)[number];
 
 export async function assertScheduledDate(db: DB, groupId: number, date: string) {
   const g = (await get<{ days: string; start_date: string; end_date: string | null }>(db, 'SELECT days, start_date, end_date FROM groups WHERE id = ?', groupId))!;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw badRequest('Дата в формате ГГГГ-ММ-ДД');
+  if (!isDate(date)) throw badRequest('Нужна существующая дата в формате ГГГГ-ММ-ДД');
   if (!parseDays(g.days).includes(weekday(date)) || date < g.start_date || (g.end_date && date > g.end_date))
     throw rule('В этот день у группы нет занятия по расписанию');
 }

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get, run, audit, today, addDays, type DB } from '../db.ts';
-import { h, str, int, oneOf, dateStr, timeStr, idParam, notFound, badRequest, conflict } from '../http.ts';
+import { h, str, int, oneOf, dateStr, timeStr, idParam, notFound, badRequest, conflict, MAX_AMOUNT } from '../http.ts';
 import { requireAuth, requirePerm } from '../auth.ts';
 import { can, groupScope, assertGroupVisible, type AuthUser } from '../rbac.ts';
 import { createGroup, updateGroup, enroll, leaveGroup, expandSchedule, parseDays, type GroupInput } from '../services/schedule.ts';
@@ -44,7 +44,7 @@ export function groupRoutes(db: DB) {
   r.post('/courses', requirePerm('courses.write'), h(async (req) => {
     const id = (await run(db, 'INSERT INTO courses (name, description, monthly_price, duration_months, is_active) VALUES (?,?,?,?,?)',
       str(req.body, 'name', { required: true, max: 80 }), str(req.body, 'description', { max: 2000 }) || '',
-      int(req.body, 'monthly_price', { required: true, min: 0 }), int(req.body, 'duration_months', { min: 1, max: 60 }) ?? 6, req.body.is_active === false ? 0 : 1)).id;
+      int(req.body, 'monthly_price', { required: true, min: 0, max: MAX_AMOUNT }), int(req.body, 'duration_months', { min: 1, max: 60 }) ?? 6, req.body.is_active === false ? 0 : 1)).id;
     await audit(db, req.user!.id, 'course.create', 'courses', id);
     return { id };
   }));
@@ -54,7 +54,7 @@ export function groupRoutes(db: DB) {
     if (!c) throw notFound();
     await run(db, 'UPDATE courses SET name=?, description=?, monthly_price=?, duration_months=?, is_active=? WHERE id=?',
       str(req.body, 'name', { max: 80 }) ?? c.name, req.body.description !== undefined ? (str(req.body, 'description', { max: 2000 }) ?? '') : c.description,
-      int(req.body, 'monthly_price', { min: 0 }) ?? c.monthly_price, int(req.body, 'duration_months', { min: 1 }) ?? c.duration_months,
+      int(req.body, 'monthly_price', { min: 0, max: MAX_AMOUNT }) ?? c.monthly_price, int(req.body, 'duration_months', { min: 1 }) ?? c.duration_months,
       req.body.is_active === undefined ? c.is_active : req.body.is_active ? 1 : 0, id);
     await audit(db, req.user!.id, 'course.update', 'courses', id);
     return { ok: true };
@@ -62,7 +62,10 @@ export function groupRoutes(db: DB) {
   r.delete('/courses/:id', requirePerm('courses.write'), h(async (req) => {
     const id = idParam(req.params.id);
     if (await get(db, 'SELECT id FROM groups WHERE course_id = ?', id)) throw conflict('У курса есть группы — снимите курс с продажи вместо удаления');
-    if (!(await run(db, 'DELETE FROM courses WHERE id = ?', id)).changes) throw notFound();
+    const c = await get<any>(db, 'SELECT name FROM courses WHERE id = ?', id);
+    if (!c) throw notFound();
+    await run(db, 'DELETE FROM courses WHERE id = ?', id);
+    await audit(db, req.user!.id, 'course.delete', 'courses', id, { name: c.name });
     return { ok: true };
   }));
 
@@ -81,7 +84,10 @@ export function groupRoutes(db: DB) {
   r.delete('/classrooms/:id', requirePerm('groups.write'), h(async (req) => {
     const id = idParam(req.params.id);
     if (await get(db, 'SELECT id FROM groups WHERE classroom_id = ?', id)) throw conflict('Аудитория используется в группах');
-    if (!(await run(db, 'DELETE FROM classrooms WHERE id = ?', id)).changes) throw notFound();
+    const c = await get<any>(db, 'SELECT name FROM classrooms WHERE id = ?', id);
+    if (!c) throw notFound();
+    await run(db, 'DELETE FROM classrooms WHERE id = ?', id);
+    await audit(db, req.user!.id, 'classroom.delete', 'classrooms', id, { name: c.name });
     return { ok: true };
   }));
 
@@ -124,8 +130,8 @@ export function groupRoutes(db: DB) {
     const id = idParam(req.params.id);
     await assertGroupVisible(db, req.user!, id);
     if (req.user!.role === 'student') throw notFound();
-    const to = (req.query.to as string) || today();
-    const from = (req.query.from as string) || addDays(to, -29);
+    const to = dateStr(req.query, 'to') || today();
+    const from = dateStr(req.query, 'from') || addDays(to, -29);
     return await attendanceReport(db, id, from, to);
   }));
   r.get('/groups/:id/lessons/:date', requireAuth, h(async (req) => await getLesson(db, req.user!, idParam(req.params.id), String(req.params.date))));
@@ -140,13 +146,12 @@ export function groupRoutes(db: DB) {
 
   // ---- schedule ----
   r.get('/schedule', requireAuth, h(async (req) => {
-    const q = req.query as Record<string, string>;
-    const from = /^\d{4}-\d{2}-\d{2}$/.test(q.from) ? q.from : today();
-    const to = /^\d{4}-\d{2}-\d{2}$/.test(q.to) ? q.to : addDays(from, 6);
+    const q = req.query;
+    const from = dateStr(q, 'from') || today();
+    const to = dateStr(q, 'to') || addDays(from, 6);
     const user: AuthUser = req.user!;
     return await expandSchedule(db, from, to, {
-      groupIds: await groupScope(db, user), groupId: q.group_id ? Number(q.group_id) : null,
-      teacherId: q.teacher_id ? Number(q.teacher_id) : null, classroomId: q.classroom_id ? Number(q.classroom_id) : null,
+      groupIds: await groupScope(db, user), groupId: int(q, 'group_id'), teacherId: int(q, 'teacher_id'), classroomId: int(q, 'classroom_id'),
     });
   }));
   return r;

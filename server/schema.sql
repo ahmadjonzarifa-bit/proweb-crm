@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS api_tokens (
   token_hash   TEXT NOT NULL UNIQUE,
   last_used_at TEXT,
   revoked_at   TEXT,
-  created_at   TEXT NOT NULL
+  created_at   TEXT NOT NULL,
+  expires_at   TEXT
 );
 
 CREATE TABLE IF NOT EXISTS courses (
@@ -225,3 +226,17 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+
+-- Rate limit counters shared by every serverless instance (key = SHA-256, at = epoch ms)
+CREATE TABLE IF NOT EXISTS rate_hits (
+  id  INTEGER PRIMARY KEY,
+  key TEXT NOT NULL,
+  at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rate_hits ON rate_hits(key, at);
+
+-- Logged-out sessions; a row is needed only while a copied cookie could still be valid
+CREATE TABLE IF NOT EXISTS revoked_sessions (
+  sid        TEXT PRIMARY KEY,
+  expires_at INTEGER NOT NULL
+);

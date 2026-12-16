@@ -26,6 +26,8 @@ export function errorHandler(err: any, _req: Request, res: Response, _next: Next
     return;
   }
   if (err?.type === 'entity.parse.failed') { res.status(400).json({ error: { code: 'validation', message: 'Некорректный JSON' } }); return; }
+  // malformed address (e.g. a broken %-escape): the client's mistake, not a server failure
+  if (err instanceof URIError) { res.status(400).json({ error: { code: 'validation', message: 'Некорректный адрес запроса' } }); return; }
   if (err?.type === 'entity.too.large') { res.status(413).json({ error: { code: 'validation', message: 'Слишком большой запрос' } }); return; }
   if (String(err?.message || '').includes('UNIQUE constraint failed')) {
     res.status(409).json({ error: { code: 'conflict', message: 'Такая запись уже существует' } }); return;
@@ -70,9 +72,16 @@ export const oneOf = <T extends string>(b: Body, key: string, values: readonly T
   if (!values.includes(v as T)) throw badRequest(`Поле «${key}»: недопустимое значение`, { field: key });
   return v as T;
 };
+/** A real calendar date (2026-02-31 and 2400-99-99 are not), within a sane range. */
+export const isDate = (s: unknown): s is string => {
+  if (typeof s !== 'string' || !/^(19|20)\d{2}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+export const MAX_AMOUNT = 1_000_000_000;
 export const dateStr = (b: Body, key: string, opts: { required?: boolean } = {}) => {
   const s = str(b, key, opts);
-  if (s && !/^\d{4}-\d{2}-\d{2}$/.test(s)) throw badRequest(`Поле «${key}»: формат ГГГГ-ММ-ДД`, { field: key });
+  if (s && !isDate(s)) throw badRequest(`Поле «${key}»: нужна существующая дата в формате ГГГГ-ММ-ДД`, { field: key });
   return s;
 };
 export const timeStr = (b: Body, key: string, opts: { required?: boolean } = {}) => {

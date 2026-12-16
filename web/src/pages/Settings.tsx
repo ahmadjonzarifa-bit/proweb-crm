@@ -55,13 +55,13 @@ function TokensCard() {
   return (
     <Card title="Токены MCP-сервера">
       <div className="stack-sm">
-        <p className="muted small">Персональный токен подключает Claude Desktop / Claude Code к CRM через MCP-сервер. Права токена = права вашей роли, доступ только на чтение.</p>
+        <p className="muted small">Персональный токен подключает Claude Desktop / Claude Code к CRM через MCP-сервер. Права токена = права вашей роли, доступ только на чтение. Токен действует 90 дней; смена пароля отзывает все токены.</p>
         {token && <Alert tone="warning"><p>Скопируйте токен — он показывается один раз:</p><p className="num" style={{ wordBreak: 'break-all' }}><b>{token}</b></p></Alert>}
         <form className="row" onSubmit={create}><Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Название токена" /><Button type="submit" icon={<Plus />} disabled={!name.trim()}>Создать</Button></form>
         {loading && !data ? <Skeleton rows={2} /> : data!.length ? data!.map((t) => (
           <div key={t.id} className="row" style={{ padding: '6px 0', borderTop: '1px solid var(--border)' }}>
-            <KeyRound size={16} className="muted" /><div style={{ flex: 1 }}><b>{t.name}</b><div className="muted small">создан {dateTime(t.created_at)}{t.last_used_at ? ` · использован ${dateTime(t.last_used_at)}` : ''}</div></div>
-            {t.revoked_at ? <Badge>Отозван</Badge> : <Button size="sm" variant="ghost" icon={<Trash2 />} aria-label="Отозвать" onClick={() => revoke(t.id)} />}
+            <KeyRound size={16} className="muted" /><div style={{ flex: 1 }}><b>{t.name}</b><div className="muted small">создан {dateTime(t.created_at)}{t.last_used_at ? ` · использован ${dateTime(t.last_used_at)}` : ''}{!t.revoked_at && t.expires_at ? ` · до ${dateTime(t.expires_at).slice(0, 10)}` : ''}</div></div>
+            {t.revoked_at ? <Badge>Отозван</Badge> : t.expires_at && t.expires_at < new Date().toISOString() ? <Badge>Истёк</Badge> : <Button size="sm" variant="ghost" icon={<Trash2 />} aria-label="Отозвать" onClick={() => revoke(t.id)} />}
           </div>
         )) : <p className="muted small">Токенов нет.</p>}
       </div>
@@ -96,7 +96,8 @@ const ACTION: Record<string, string> = {
   'lead.convert': 'Конвертация лида', 'payment.create': 'Платёж', 'payment.void': 'Аннулирование платежа', 'charge.void': 'Аннулирование начисления', 'charge.create': 'Начисление',
   'charges.monthly': 'Начисления за месяц', 'attendance.save': 'Посещаемость', 'enrollment.create': 'Зачисление', 'enrollment.leave': 'Исключение из группы',
   'user.create': 'Новый пользователь', 'user.update': 'Изменение пользователя', 'user.password': 'Смена пароля', 'kb.create': 'Документ БЗ загружен', 'kb.update': 'Документ БЗ обновлён',
-  'kb.delete': 'Документ БЗ удалён', 'kb.publish': 'Документ БЗ опубликован', 'kb.unpublish': 'Документ БЗ скрыт', 'group.create': 'Новая группа', 'group.update': 'Изменение группы', 'token.create': 'Токен MCP',
+  'kb.delete': 'Документ БЗ удалён', 'kb.publish': 'Документ БЗ опубликован', 'kb.unpublish': 'Документ БЗ скрыт', 'group.create': 'Новая группа', 'group.update': 'Изменение группы', 'token.create': 'Токен MCP', 'token.revoke': 'Отзыв токена MCP',
+  'auth.failed': 'Неудачный вход', 'course.create': 'Новый курс', 'course.update': 'Изменение курса', 'course.delete': 'Удаление курса', 'classroom.delete': 'Удаление аудитории',
 };
 function AuditCard() {
   const { data, loading } = useApi<any[]>('/audit');

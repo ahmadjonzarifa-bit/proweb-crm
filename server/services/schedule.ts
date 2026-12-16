@@ -1,5 +1,5 @@
 import { all, get, run, tx, audit, nowIso, today, currentPeriod, addDays, weekday, type DB } from '../db.ts';
-import { badRequest, conflict, notFound, rule } from '../http.ts';
+import { badRequest, conflict, notFound, rule, isDate } from '../http.ts';
 import { chargeEnrollment } from './billing.ts';
 
 export interface GroupInput {
@@ -107,7 +107,7 @@ export async function leaveGroup(db: DB, enrollmentId: number, userId: number | 
 
 /** Expanded calendar: each scheduled class between from..to for given groups. */
 export async function expandSchedule(db: DB, from: string, to: string, filter: { groupIds?: number[] | null; teacherId?: number | null; classroomId?: number | null; groupId?: number | null }) {
-  if (to < from) throw badRequest('Неверный диапазон дат');
+  if (!isDate(from) || !isDate(to) || to < from) throw badRequest('Неверный диапазон дат');
   if ((Date.parse(to) - Date.parse(from)) / 86400000 > 62) throw badRequest('Диапазон не более 62 дней');
   let groups = await all<any>(db,
     `SELECT g.*, c.name AS course, u.full_name AS teacher, r.name AS classroom

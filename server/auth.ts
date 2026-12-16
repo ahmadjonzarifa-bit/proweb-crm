@@ -19,6 +19,10 @@ export function verifyPassword(password: string, stored: string): boolean {
   const expected = Buffer.from(keyHex, 'hex');
   return expected.length === key.length && timingSafeEqual(expected, key);
 }
+/** Checked for unknown e-mails so that the answer takes the same time as for a real account. */
+let dummyHash: string | null = null;
+export const verifyLogin = (password: string, stored: string | undefined) =>
+  verifyPassword(password, stored ?? (dummyHash ??= hashPassword(randomBytes(12).toString('hex')))) && !!stored;
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
 /**
@@ -37,25 +41,33 @@ function secret() {
 }
 const sign = (payload: string, pwVersion: number) => createHmac('sha256', secret()).update(`${payload}|${pwVersion}`).digest('base64url');
 
-export async function createSession(db: DB, userId: number): Promise<string> {
+/** `sid` is kept when a cookie is refreshed, so that logging out ends the whole session, not only its latest cookie. */
+export async function createSession(db: DB, userId: number, sid = randomBytes(9).toString('base64url')): Promise<string> {
   const u = (await get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ?', userId))!;
-  const payload = `v1.${userId}.${now().getTime() + SESSION_HOURS * 3600_000}.${randomBytes(9).toString('base64url')}`;
+  const payload = `v1.${userId}.${now().getTime() + SESSION_HOURS * 3600_000}.${sid}`;
   return `${payload}.${sign(payload, u.pw_version)}`;
 }
 
-/** Returns user id (and whether the cookie should be refreshed) or null. */
-export async function verifySession(db: DB, token: string): Promise<{ userId: number; refresh: boolean } | null> {
+/** Logout: no cookie lives longer than SESSION_HOURS, so the record is needed only that long. */
+export async function revokeSession(db: DB, sid: string) {
+  const t = now().getTime();
+  await run(db, 'DELETE FROM revoked_sessions WHERE expires_at < ?', t);
+  await run(db, 'INSERT INTO revoked_sessions (sid, expires_at) VALUES (?,?) ON CONFLICT DO NOTHING', sid, t + SESSION_HOURS * 3600_000);
+}
+
+/** Returns user id, session id (and whether the cookie should be refreshed) or null. */
+export async function verifySession(db: DB, token: string): Promise<{ userId: number; sid: string; refresh: boolean } | null> {
   const parts = token.split('.');
   if (parts.length !== 5 || parts[0] !== 'v1') return null;
-  const [, uid, exp] = parts;
+  const [, uid, exp, sid] = parts;
   const userId = Number(uid), expMs = Number(exp);
   if (!Number.isInteger(userId) || !Number.isFinite(expMs) || expMs < now().getTime()) return null;
-  const u = await get<{ pw_version: number }>(db, 'SELECT pw_version FROM users WHERE id = ? AND is_active = 1', userId);
-  if (!u) return null;
+  const u = await get<{ pw_version: number; revoked: number }>(db, 'SELECT pw_version, EXISTS (SELECT 1 FROM revoked_sessions WHERE sid = ?) AS revoked FROM users WHERE id = ? AND is_active = 1', sid, userId);
+  if (!u || u.revoked) return null;
   const expected = Buffer.from(sign(parts.slice(0, 4).join('.'), u.pw_version));
   const got = Buffer.from(parts[4]);
   if (expected.length !== got.length || !timingSafeEqual(expected, got)) return null;
-  return { userId, refresh: expMs - now().getTime() < (SESSION_HOURS - 1) * 3600_000 };
+  return { userId, sid, refresh: expMs - now().getTime() < (SESSION_HOURS - 1) * 3600_000 };
 }
 
 export function cookieOptions() {
@@ -66,7 +78,8 @@ export function parseCookies(header: string | undefined): Record<string, string>
   const out: Record<string, string> = {};
   for (const part of (header || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) continue;
+    try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch { /* malformed cookie = no cookie */ }
   }
   return out;
 }
@@ -87,13 +100,13 @@ export function authenticate(db: DB) {
       const v = await verifySession(db, token);
       const user = v && await loadUser(db, v.userId);
       if (v && user) {
-        req.user = user; req.authVia = 'session';
-        if (v.refresh) res.cookie(COOKIE, await createSession(db, user.id), cookieOptions()); // sliding expiration
+        req.user = user; req.authVia = 'session'; req.sessionId = v.sid;
+        if (v.refresh) res.cookie(COOKIE, await createSession(db, user.id, v.sid), cookieOptions()); // sliding expiration
       }
     }
     const authz = req.headers.authorization;
     if (!req.user && authz?.startsWith('Bearer ') && req.originalUrl.startsWith('/api/tools')) {
-      const row = await get<{ id: number; user_id: number }>(db, 'SELECT id, user_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL', sha256(authz.slice(7).trim()));
+      const row = await get<{ id: number; user_id: number }>(db, 'SELECT id, user_id FROM api_tokens WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?', sha256(authz.slice(7).trim()), nowIso());
       if (row) {
         const user = await loadUser(db, row.user_id);
         if (user && user.role !== 'student') {
@@ -130,17 +143,25 @@ export const csrfGuard = (req: Request, _res: Response, next: NextFunction) => {
   next(new HttpError(403, 'csrf', 'Запрос отклонён (CSRF)'));
 };
 
-// ---- In-memory rate limiter ----
-export function rateLimiter(limit: number, windowMs: number) {
-  const hits = new Map<string, number[]>();
+// ---- Rate limiter ----
+const RATE_KEEP_MS = 60 * 60_000; // the longest window in use
+/**
+ * Counters live in the database, so the limit is shared by every serverless instance (SPEC §5).
+ * take() records the attempt first and counts afterwards: parallel requests cannot slip past the check.
+ */
+export function rateLimiter(db: DB, name: string, limit: number, windowMs: number) {
+  const hash = (key: string) => sha256(`${name}|${key}`);
   return {
-    check(key: string) {
-      const t = Date.now();
-      const arr = (hits.get(key) || []).filter((x) => t - x < windowMs);
-      hits.set(key, arr);
-      if (arr.length >= limit) throw new HttpError(429, 'rate_limited', 'Слишком много запросов. Попробуйте позже.');
+    /** Counts one attempt or throws 429. Call the returned function to give the attempt back. */
+    async take(key: string): Promise<() => Promise<void>> {
+      const k = hash(key), t = now().getTime();
+      const { id } = await run(db, 'INSERT INTO rate_hits (key, at) VALUES (?,?)', k, t);
+      const release = async () => { await run(db, 'DELETE FROM rate_hits WHERE id = ?', id); };
+      const { n } = (await get<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM rate_hits WHERE key = ? AND at > ? AND id <= ?', k, t - windowMs, id))!;
+      if (n > limit) { await release(); throw new HttpError(429, 'rate_limited', 'Слишком много запросов. Попробуйте позже.'); }
+      if (id % 50 === 0) await run(db, 'DELETE FROM rate_hits WHERE at < ?', t - RATE_KEEP_MS);
+      return release;
     },
-    hit(key: string) { const arr = hits.get(key) || []; arr.push(Date.now()); hits.set(key, arr); },
-    reset(key: string) { hits.delete(key); },
+    async reset(key: string) { await run(db, 'DELETE FROM rate_hits WHERE key = ?', hash(key)); },
   };
 }

@@ -12,10 +12,10 @@ export function studentRoutes(db: DB) {
 
   r.get('/students', requireAuth, h(async (req) => {
     const user = req.user!;
-    const q = req.query as Record<string, string>;
+    const q = str(req.query, 'q'), group = int(req.query, 'group_id'), debtOnly = str(req.query, 'debt') === '1';
     const where: string[] = [], params: unknown[] = [];
-    if (q.q) { where.push('(lower(s.full_name) LIKE ? OR s.phone_norm LIKE ?)'); params.push(`%${q.q.toLowerCase()}%`, `%${q.q.replace(/\D/g, '') || '~'}%`); }
-    if (q.group_id) { where.push("s.id IN (SELECT student_id FROM enrollments WHERE group_id = ? AND status = 'active')"); params.push(Number(q.group_id)); }
+    if (q) { where.push('(lower(s.full_name) LIKE ? OR s.phone_norm LIKE ?)'); params.push(`%${q.toLowerCase()}%`, `%${q.replace(/\D/g, '') || '~'}%`); }
+    if (group) { where.push("s.id IN (SELECT student_id FROM enrollments WHERE group_id = ? AND status = 'active')"); params.push(group); }
     let rows = await all<any>(db, `SELECT s.id, s.full_name, s.phone, s.email, s.created_at,
         (SELECT GROUP_CONCAT(g.name, ', ') FROM enrollments e JOIN groups g ON g.id = e.group_id WHERE e.student_id = s.id AND e.status = 'active') AS groups
       FROM students s ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.full_name`, ...params);
@@ -30,7 +30,7 @@ export function studentRoutes(db: DB) {
       if (bal) { const b = bal.get(s.id)!; Object.assign(out, { balance: b.balance, debt: b.debt }); }
       return out;
     });
-    if (q.debt === '1' && finance) rows = rows.filter((s) => s.debt > 0);
+    if (debtOnly && finance) rows = rows.filter((s) => s.debt > 0);
     return rows;
   }));
 
@@ -56,7 +56,8 @@ export function studentRoutes(db: DB) {
       WHERE e.student_id = ? ORDER BY e.status, e.joined_at DESC`, id);
     const out: any = { id: s.id, full_name: s.full_name, enrollments };
     if (can(user, 'students.contacts') || user.student_id === id)
-      Object.assign(out, { phone: s.phone, email: s.email, birth_date: s.birth_date, parent_name: s.parent_name, parent_phone: s.parent_phone, notes: s.notes, created_at: s.created_at, has_account: !!s.user_id });
+      Object.assign(out, { phone: s.phone, email: s.email, birth_date: s.birth_date, parent_name: s.parent_name, parent_phone: s.parent_phone, created_at: s.created_at, has_account: !!s.user_id });
+    if (can(user, 'students.contacts')) out.notes = s.notes; // staff notes: never shown to the student
     if (can(user, 'finance.read') || user.student_id === id) out.balance = await balanceOf(db, id);
     const lead = await get(db, 'SELECT id FROM leads WHERE student_id = ?', id);
     if (lead && can(user, 'leads.read')) out.lead_id = lead.id;

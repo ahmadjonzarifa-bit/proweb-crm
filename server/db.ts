@@ -105,11 +105,19 @@ class LibsqlDB implements DB {
   close() { if (!this.inTx) (this.conn as Client).close(); }
 }
 
+/** Two serverless instances may start together: the one that comes second finds the column already added. */
+const addColumn = (db: DB, sql: string) => db.exec(sql).catch((e) => { if (!/duplicate column/i.test(String(e?.message))) throw e; });
+
 async function migrate(db: DB) {
   await db.exec(schemaSql());
   // migration for databases created before users.pw_version existed
   if (!(await db.all<{ name: string }>('PRAGMA table_info(users)', [])).some((c) => c.name === 'pw_version'))
-    await db.exec('ALTER TABLE users ADD COLUMN pw_version INTEGER NOT NULL DEFAULT 1');
+    await addColumn(db, 'ALTER TABLE users ADD COLUMN pw_version INTEGER NOT NULL DEFAULT 1');
+  // migration for databases created before API tokens expired: 90 days from creation
+  if (!(await db.all<{ name: string }>('PRAGMA table_info(api_tokens)', [])).some((c) => c.name === 'expires_at')) {
+    await addColumn(db, 'ALTER TABLE api_tokens ADD COLUMN expires_at TEXT');
+    await db.exec("UPDATE api_tokens SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+90 days') WHERE expires_at IS NULL");
+  }
 }
 
 /** Opens the configured database: Turso if TURSO_DATABASE_URL is set, otherwise a local SQLite file. */
